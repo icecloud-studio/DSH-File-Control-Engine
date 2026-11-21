@@ -214,14 +214,25 @@ export function createCapture(ctx, state, ledger) {
       if (skipped.some(item => pathKey(item.path) === pathKey(entry.path))) continue
       skipped.push({ path: entry.path, display: entry.display, reason: entry.kind })
     }
-    const status = payload?.review?.status ?? 'none'
+    const decisions = new Map()
+    for (const item of Array.isArray(payload?.review?.decisions) ? payload.review.decisions : []) {
+      if (item === null || typeof item !== 'object' || typeof item.path !== 'string' || typeof item.status !== 'string') continue
+      decisions.set(pathKey(item.path), item.status)
+    }
+    const pseudo = { captures, review: { status: payload?.review?.status ?? 'none', decisions, frozen: null } }
+    const states = fileStates(pseudo, payload?.files)
+    const status = states.length > 0 ? recomputeStatus(pseudo, payload?.files) : (payload?.review?.status ?? 'none')
+    if (payload?.review !== undefined) payload.review.status = status
     const available = status === 'pending'
+    const fileActionsAvailable = (status === 'pending' || status === 'partial')
+      && states.some(state => state.decision === 'pending')
     let reason
     if (!available) reason = status === 'unavailable' ? 'history-without-captures' : `already-${status}`
     else if (plan.plan.length === 0 && plan.conflicts.length === 0) reason = 'nothing-captured'
     return {
       status,
       available,
+      fileActionsAvailable,
       reason,
       isLatest: true,
       running: false,
@@ -230,6 +241,7 @@ export function createCapture(ctx, state, ledger) {
       conflicts: [...plan.conflicts, ...protectedConflicts],
       nonRevertible,
       skipped,
+      fileDecisions: states,
       fromHistory: true,
     }
   }
@@ -286,18 +298,148 @@ export function createCapture(ctx, state, ledger) {
   const revertFromPayload = async (payload) => {
     const review = await buildReviewFromPayload(payload)
     if (!review.available) return { code: 'REVIEW_UNAVAILABLE', reason: review.reason, results: [] }
-    if (review.conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: review.conflicts, results: [] }
-    if (review.plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
-    const outcome = await applyPlan(review.plan, payload.cwd)
-    if (payload.review !== undefined) payload.review.status = outcome.status
+    const decisions = new Map((Array.isArray(payload.review?.decisions) ? payload.review.decisions : [])
+      .filter(item => item !== null && typeof item.path === 'string')
+      .map(item => [pathKey(item.path), item.status]))
+    const pending = item => (decisions.get(pathKey(item.path)) ?? 'pending') === 'pending'
+    const plan = review.plan.filter(pending)
+    const conflicts = review.conflicts.filter(pending)
+    if (conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts, results: [] }
+    if (plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
+    const outcome = await applyPlan(plan, payload.cwd)
+    if (payload.review !== undefined) {
+      for (const result of outcome.results) {
+        if (typeof result.path === 'string') decisions.set(pathKey(result.path), result.ok === true ? 'reverted' : 'failed')
+      }
+      payload.review.decisions = serializeDecisions(decisions)
+      payload.review.status = outcome.status
+    }
     return { code: 'OK', ...outcome }
   }
+
+  /** Serialize a decision map for the persisted payload. */
+  const serializeDecisions = (map) => [...map.entries()].map(([path, status]) => ({ path, status }))
 
   /** Mark a persisted turn reviewed without touching files. */
   const keepFromPayload = (payload) => {
     if (payload?.review === undefined) return undefined
-    if (payload.review.status === 'pending') payload.review.status = 'kept'
+    const decisions = new Map((Array.isArray(payload.review.decisions) ? payload.review.decisions : [])
+      .filter(item => item !== null && typeof item.path === 'string')
+      .map(item => [pathKey(item.path), item.status]))
+    const changed = (Array.isArray(payload.files) ? payload.files : []).filter(file => file?.changed === true && typeof file.path === 'string')
+    for (const file of changed) {
+      const key = pathKey(file.path)
+      if ((decisions.get(key) ?? 'pending') === 'pending') decisions.set(key, 'kept')
+    }
+    payload.review.decisions = serializeDecisions(decisions)
+    const states = changed.map(file => decisions.get(pathKey(file.path)) ?? 'pending')
+    if (states.length === 0) payload.review.status = 'kept'
+    else if (states.every(status => status === 'kept')) payload.review.status = 'kept'
+    else if (states.every(status => status === 'reverted')) payload.review.status = 'reverted'
+    else payload.review.status = 'partial'
     return payload.review.status
+  }
+
+  /** Per-file decision for a persisted turn. */
+  const fileActionFromPayload = async (payload, path, action) => {
+    if (payload?.review === undefined) return { code: 'REVIEW_UNAVAILABLE', reason: 'history-without-captures', results: [] }
+    const review = await buildReviewFromPayload(payload)
+    const fileState = review.fileDecisions.find(item => pathKey(item.path) === pathKey(path))
+    if (fileState === undefined) return { code: 'FILE_NOT_FOUND', results: [] }
+    if (!review.fileActionsAvailable) return { code: 'REVIEW_UNAVAILABLE', reason: review.reason ?? `already-${review.status}`, results: [] }
+    if (fileState.decision !== 'pending') return { code: 'ALREADY_DECIDED', decision: fileState.decision, results: [] }
+    const decisions = new Map((Array.isArray(payload.review.decisions) ? payload.review.decisions : [])
+      .filter(item => item !== null && typeof item.path === 'string')
+      .map(item => [pathKey(item.path), item.status]))
+    if (action === 'keep') {
+      decisions.set(pathKey(path), 'kept')
+      payload.review.decisions = serializeDecisions(decisions)
+      const pseudo = { captures: new Map(), review: { status: payload.review.status, decisions, frozen: null } }
+      // Rebuild captures for status computation only.
+      const captures = new Map()
+      for (const entry of Array.isArray(payload.review.captures) ? payload.review.captures : []) {
+        if (entry !== null && typeof entry.path === 'string') captures.set(pathKey(entry.path), entry)
+      }
+      pseudo.captures = captures
+      payload.review.status = recomputeStatus(pseudo, payload.files)
+      return { code: 'OK', status: payload.review.status, decision: 'kept', results: [] }
+    }
+    if (action !== 'revert') return { code: 'INVALID_ACTION', results: [] }
+    if (fileState.revertible !== true) return { code: 'NOT_REVERTIBLE', reason: fileState.reason ?? 'no-before-image', results: [] }
+    const captures = new Map()
+    for (const entry of Array.isArray(payload.review.captures) ? payload.review.captures : []) {
+      if (entry !== null && typeof entry.path === 'string') captures.set(pathKey(entry.path), entry)
+    }
+    const key = pathKey(path)
+    const capture = captures.get(key)
+    if (capture === undefined || capture.kind !== KIND.text) return { code: 'NOT_REVERTIBLE', reason: fileState.reason, results: [] }
+    const current = new Map()
+    try {
+      const target = await ctx.fs.resolve(capture.path, { cwd: payload.cwd })
+      const info = await ctx.fs.stat(target)
+      current.set(key, { exists: info !== undefined, version: info?.version })
+    } catch {
+      current.set(key, { exists: false, version: undefined })
+    }
+    const plan = planRevert(new Map([[key, capture]]), current)
+    const rule = plan.plan.length > 0 ? matchPath(plan.plan[0].path, state.compiledRules) : undefined
+    if (rule !== undefined) return { code: 'REVERT_CONFLICT', conflicts: [{ path: capture.path, display: capture.display, reason: 'protected' }], results: [] }
+    if (plan.conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: plan.conflicts, results: [] }
+    if (plan.plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
+    const outcome = await applyPlan(plan.plan, payload.cwd)
+    decisions.set(key, outcome.status === 'reverted' ? 'reverted' : 'failed')
+    payload.review.decisions = serializeDecisions(decisions)
+    const pseudo = { captures, review: { status: payload.review.status, decisions, frozen: null } }
+    payload.review.status = recomputeStatus(pseudo, payload.files)
+    return { code: 'OK', status: payload.review.status, decision: outcome.status === 'reverted' ? 'reverted' : 'failed', results: outcome.results }
+  }
+
+  /** Apply the persisted review after a restart. */
+  /** Per-file decisions live on the review object; initialize old records. */
+  const decisionsOf = (record) => {
+    if (record.review === undefined) record.review = { status: 'pending', frozen: null, decisions: new Map() }
+    if (!(record.review.decisions instanceof Map)) record.review.decisions = new Map()
+    return record.review.decisions
+  }
+
+  /** Browser-facing decision state for every changed file. */
+  const fileStates = (record, files) => {
+    const decisions = decisionsOf(record)
+    const states = []
+    for (const file of Array.isArray(files) ? files : []) {
+      if (file?.changed !== true || typeof file.path !== 'string') continue
+      const key = pathKey(file.path)
+      const capture = record.captures instanceof Map ? record.captures.get(key) : undefined
+      const decision = decisions.get(key) ?? 'pending'
+      let reason
+      if (capture === undefined) reason = 'shell-or-external'
+      else if (capture.kind !== KIND.text) reason = capture.kind
+      states.push({
+        path: file.path,
+        display: file.display,
+        decision,
+        revertible: capture?.kind === KIND.text,
+        reason,
+      })
+    }
+    return states
+  }
+
+  /** Recompute the aggregate status from per-file decisions. */
+  const recomputeStatus = (record, files) => {
+    const states = fileStates(record, files)
+    if (states.length === 0) return record.review.status
+    let status
+    if (states.some(state => state.decision === 'pending')) status = 'pending'
+    else if (states.every(state => state.decision === 'reverted')) status = 'reverted'
+    else if (states.every(state => state.decision === 'kept')) status = 'kept'
+    else status = 'partial'
+    record.review.status = status
+    return status
+  }
+
+  const markDecision = (record, path, status) => {
+    decisionsOf(record).set(pathKey(path), status)
   }
 
   /** Freeze each captured file's state right after the turn ends. */
@@ -424,8 +566,12 @@ export function createCapture(ctx, state, ledger) {
       if (skipped.some(item => pathKey(item.path) === pathKey(entry.path))) continue
       skipped.push({ path: entry.path, display: entry.display, reason: entry.kind })
     }
-    const status = record.review?.status ?? 'pending'
+    const states = fileStates(record, files)
+    const status = states.length > 0 ? recomputeStatus(record, files) : (record.review?.status ?? 'pending')
     const available = isLatest && !running && status === 'pending'
+    const fileActionsAvailable = isLatest && !running
+      && (status === 'pending' || status === 'partial')
+      && states.some(state => state.decision === 'pending')
     let reason
     if (!isLatest) reason = latest === undefined ? 'no-finished-turn' : 'not-latest-turn'
     else if (running) reason = 'session-running'
@@ -434,6 +580,7 @@ export function createCapture(ctx, state, ledger) {
     return {
       status,
       available,
+      fileActionsAvailable,
       reason,
       isLatest,
       running,
@@ -442,16 +589,81 @@ export function createCapture(ctx, state, ledger) {
       conflicts: [...plan.conflicts, ...protectedConflicts],
       nonRevertible,
       skipped,
+      fileDecisions: states,
     }
   }
 
-  /** Mark a turn reviewed without touching files. */
-  const keep = (sessionId, turn) => {
+  /** Mark all still-pending files of a turn as kept. */
+  const keep = (sessionId, turn, files) => {
     const record = ledger.turn(sessionId, turn)
     if (record === undefined) return undefined
-    if (record.review === undefined) record.review = { status: 'pending', frozen: null }
-    if (record.review.status === 'pending') record.review.status = 'kept'
+    if (record.review === undefined) record.review = { status: 'pending', frozen: null, decisions: new Map() }
+    const decisions = decisionsOf(record)
+    if (Array.isArray(files) && files.length > 0) {
+      for (const file of files) {
+        if (file?.changed !== true || typeof file.path !== 'string') continue
+        const key = pathKey(file.path)
+        if ((decisions.get(key) ?? 'pending') === 'pending') decisions.set(key, 'kept')
+      }
+      recomputeStatus(record, files)
+    } else {
+      for (const entry of record.captures.values()) {
+        const key = pathKey(entry.path)
+        if ((decisions.get(key) ?? 'pending') === 'pending') decisions.set(key, 'kept')
+      }
+      record.review.status = 'kept'
+    }
     return record.review.status
+  }
+
+  /** Keep or revert exactly one changed file of the latest finished turn. */
+  const fileAction = async (sessionId, turn, path, action, files) => {
+    const record = ledger.turn(sessionId, turn)
+    if (record === undefined) return { code: 'TURN_NOT_FOUND', results: [] }
+    if (record.review?.frozen !== null && record.review?.frozen !== undefined) {
+      try {
+        await record.review.frozen
+      } catch {
+        // Continue with conservative version data.
+      }
+    }
+    const review = await buildReview(sessionId, turn, files)
+    if (review === undefined) return { code: 'TURN_NOT_FOUND', results: [] }
+    const fileState = review.fileDecisions.find(item => pathKey(item.path) === pathKey(path))
+    if (fileState === undefined) return { code: 'FILE_NOT_FOUND', results: [] }
+    if (!review.fileActionsAvailable) return { code: 'REVIEW_UNAVAILABLE', reason: review.reason ?? `already-${review.status}`, results: [] }
+    if (fileState.decision !== 'pending') return { code: 'ALREADY_DECIDED', decision: fileState.decision, results: [] }
+    if (action === 'keep') {
+      markDecision(record, fileState.path, 'kept')
+      const status = recomputeStatus(record, files)
+      return { code: 'OK', status, decision: 'kept', results: [] }
+    }
+    if (action !== 'revert') return { code: 'INVALID_ACTION', results: [] }
+    if (fileState.revertible !== true) return { code: 'NOT_REVERTIBLE', reason: fileState.reason ?? 'no-before-image', results: [] }
+    const key = pathKey(fileState.path)
+    const capture = record.captures.get(key)
+    if (capture === undefined || capture.kind !== KIND.text) return { code: 'NOT_REVERTIBLE', reason: fileState.reason, results: [] }
+    const session = sessionOf(sessionId)
+    const cwd = session === undefined ? undefined : cwdOf(session)
+    const current = new Map()
+    try {
+      const target = await ctx.fs.resolve(capture.path, { cwd })
+      const info = await ctx.fs.stat(target)
+      current.set(key, { exists: info !== undefined, version: info?.version })
+    } catch {
+      current.set(key, { exists: false, version: undefined })
+    }
+    const plan = planRevert(new Map([[key, capture]]), current)
+    const rule = plan.plan.length > 0 ? matchPath(plan.plan[0].path, state.compiledRules) : undefined
+    if (rule !== undefined) {
+      return { code: 'REVERT_CONFLICT', conflicts: [{ path: capture.path, display: capture.display, reason: 'protected' }], results: [] }
+    }
+    if (plan.conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: plan.conflicts, results: [] }
+    if (plan.plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
+    const outcome = await applyPlan(plan.plan, cwd)
+    markDecision(record, capture.path, outcome.status === 'reverted' ? 'reverted' : 'failed')
+    const status = recomputeStatus(record, files)
+    return { code: 'OK', status, decision: outcome.status === 'reverted' ? 'reverted' : 'failed', results: outcome.results }
   }
 
   /** Apply the revert plan, stopping at nothing: every file reports its own outcome. */
@@ -462,10 +674,16 @@ export function createCapture(ctx, state, ledger) {
     const review = await buildReview(sessionId, turn, [])
     if (review === undefined) return { code: 'TURN_NOT_FOUND', results: [] }
     if (!review.available) return { code: 'REVIEW_UNAVAILABLE', reason: review.reason, results: [] }
-    if (review.conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: review.conflicts, results: [] }
-    if (review.plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
+    const decisions = decisionsOf(record)
+    const pendingPlan = review.plan.filter(item => (decisions.get(pathKey(item.path)) ?? 'pending') === 'pending')
+    const pendingConflicts = review.conflicts.filter(item => (decisions.get(pathKey(item.path)) ?? 'pending') === 'pending')
+    if (pendingConflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: pendingConflicts, results: [] }
+    if (pendingPlan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
     const cwd = cwdOf(session)
-    const outcome = await applyPlan(review.plan, cwd)
+    const outcome = await applyPlan(pendingPlan, cwd)
+    for (const result of outcome.results) {
+      if (typeof result.path === 'string') markDecision(record, result.path, result.ok === true ? 'reverted' : 'failed')
+    }
     record.review.status = outcome.status
     return { code: 'OK', status: outcome.status, results: outcome.results }
   }
@@ -477,8 +695,10 @@ export function createCapture(ctx, state, ledger) {
     buildReviewFromPayload,
     revertFromPayload,
     keepFromPayload,
+    fileActionFromPayload,
     revert,
     keep,
+    fileAction,
     cwdOf,
     sessionOf,
     isRunning,
