@@ -369,20 +369,11 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     if (turn === undefined || index === undefined) return failure('DIFF_INDEX', 'turn and index must be non-negative integers.', 400)
     const session = liveSession(ctx, ledger, sessionId)
     const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
-    await awaitTurnEnd(record)
-    if (record !== undefined && record.selfDiffs instanceof Map) {
-      for (const entry of record.selfDiffs.values()) {
-        if (entry?.index === index && entry.diff !== undefined) return json(entry.diff)
-      }
-    }
     const summary = record === undefined ? null : summaryOf(ctx, sessionId, record)
-    if (record !== undefined && summary !== null) {
+    if (record !== undefined && summary !== null && index < summary.files.length) {
       const service = ctx.get('workspaceChanges')
       if (service === undefined || record.changesSeq === null) {
         return failure('DIFF_UNAVAILABLE', 'Workspace comparisons are not available for this turn.', 409)
-      }
-      if (index >= summary.files.length) {
-        return failure('DIFF_INDEX', 'The requested file index is outside this turn.', 400)
       }
       try {
         const diff = await service.diff(sessionId, record.changesSeq, index, request.signal)
@@ -391,6 +382,17 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
       } catch (error) {
         return failure('DIFF_FAILED', error instanceof Error ? error.message : String(error), 409)
       }
+    }
+    // Self-computed diffs live past the summary indexes; wait for the turn-end
+    // task only for those, never for a normal workspace comparison.
+    await awaitTurnEnd(record)
+    if (record !== undefined && record.selfDiffs instanceof Map) {
+      for (const entry of record.selfDiffs.values()) {
+        if (entry?.index === index && entry.diff !== undefined) return json(entry.diff)
+      }
+    }
+    if (record !== undefined && summary !== null && index < summary.files.length) {
+      return failure('DIFF_UNAVAILABLE', 'The workspace comparison is no longer available.', 409)
     }
     const persisted = await store.load(sessionId, turn)
     if (persisted === undefined) {
