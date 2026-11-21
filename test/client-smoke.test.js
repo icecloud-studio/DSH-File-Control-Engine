@@ -148,7 +148,7 @@ test('client module applies the expected registrations', () => {
 
   const paneSlots = captured.slots.filter(entry => entry.options.name === 'sidebar.right.pane.tab').map(entry => entry.options)
   assert.ok(paneSlots.some(entry => entry.key === '@local/dsh-file-control-engine'))
-  assert.ok(paneSlots.some(entry => entry.key === 'file-control-file'))
+  assert.ok(paneSlots.some(entry => entry.key === '@local/dsh-file-control-engine:file'))
   const byName = new Map(captured.slots.map(entry => [entry.options.name, entry.options]))
   assert.equal(byName.get('conversation.chat.turnTail').id, '@local/dsh-file-control-engine')
   assert.equal(byName.get('settings.section').id, 'file-control-engine')

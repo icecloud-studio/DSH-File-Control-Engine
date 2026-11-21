@@ -1531,7 +1531,7 @@ window.__ModuleLoader__.load({
         }, PanelBody)), 'file-control-engine: tab body')
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab',
-          key: FILE_KIND,
+          key: `${PACKAGE}:file`,
           locale: NS,
         }, FilePanel)), 'file-control-engine: file tab body')
         ctx.effect(() => ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
