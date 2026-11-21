@@ -1,0 +1,4 @@
+- insert:
+    - id: file-control-engine
+      name: '@local/dsh-file-control-engine'
+      config: {}

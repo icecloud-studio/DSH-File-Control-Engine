@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict'
+import { sep } from 'node:path'
+import test from 'node:test'
+import { normalizeConfig } from '../src/host/config.js'
+import { registerRoutes } from '../src/host/routes.js'
+import { compileRules } from '../src/host/rules.js'
+
+const root = process.platform === 'win32' ? 'C:\\work' : '/work'
+const join = name => `${root}${sep}${name}`
+
+/** One fake turn record with every bucket filled. */
+function makeRecord() {
+  return {
+    turn: 1,
+    startedAt: 1,
+    ended: true,
+    reads: [{ path: 'a.ts', via: 'read', seq: 2, ok: true }],
+    writes: [{ path: 'b.ts', via: 'edit', seq: 3, ok: true }],
+    deletes: [],
+    searches: [{ tool: 'grep', pattern: 'TODO', path: 'src', seq: 4, ok: true }],
+    shell: [{ command: 'Get-Location', workdir: undefined, seq: 5, ok: true }],
+    denied: [{ tool: 'read', path: join('secret'), display: 'secret/s.txt', rule: join('secret'), seq: 6 }],
+    others: [],
+    changesSeq: 10,
+    truncated: false,
+    captures: new Map(),
+    review: { status: 'none', frozen: null },
+  }
+}
+
+/** Build a fake Host context, ledger, capture controller, and route table. */
+function makeHarness() {
+  const state = { config: normalizeConfig({}), compiledRules: compileRules([]) }
+  const record = makeRecord()
+  const routes = new Map()
+  const session = { id: 's1', header: { cwd: root }, seq: 20, snapshotEvents: () => [] }
+  const summary = {
+    turn: 1,
+    cwd: root,
+    total: 2,
+    added: 3,
+    deleted: 1,
+    files: [
+      { path: 'b.ts', display: 'b.ts', added: 2, deleted: 1 },
+      { path: 'secret/s.txt', display: 'secret/s.txt', added: 1, deleted: 0 },
+    ],
+  }
+  const workspaceChanges = {
+    summary: () => summary,
+    diff: async () => ({ kind: 'text', path: 'b.ts', display: 'b.ts', before: true, after: true, coarse: false, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }] }),
+  }
+  const edits = []
+  const ctx = {
+    sessions: { get: id => (id === 's1' ? session : undefined) },
+    get: name => {
+      if (name === 'workspaceChanges') return workspaceChanges
+      if (name === 'configEditor') return { edit: async (entry, change) => { edits.push({ entry, change: change({}) }) } }
+      return undefined
+    },
+    logger: { warn() {} },
+  }
+  const ledger = {
+    ensure() {},
+    get: () => ({ cwd: root }),
+    turns: () => [record],
+    turn: (sessionId, turn) => (sessionId === 's1' && turn === 1 ? record : undefined),
+  }
+  const capture = {
+    async buildReview() {
+      return {
+        status: 'pending',
+        available: true,
+        reason: undefined,
+        isLatest: true,
+        running: false,
+        capturedCount: 1,
+        plan: [{ path: join('b.ts'), display: 'b.ts', action: 'restore', before: 'SECRET BEFORE IMAGE', version: 'v1' }],
+        conflicts: [],
+        nonRevertible: [{ path: join('x.ts'), display: 'x.ts', reason: 'shell-or-external' }],
+        skipped: [],
+      }
+    },
+    keep: () => 'kept',
+    async revert() {
+      return { code: 'OK', status: 'reverted', results: [{ path: join('b.ts'), display: 'b.ts', ok: true }] }
+    },
+  }
+  const connectionCtx = {
+    connection: {
+      fetch: {
+        register(route) {
+          routes.set(route.path, route)
+          return () => {}
+        },
+      },
+    },
+    effect(callback) {
+      const dispose = callback()
+      return typeof dispose === 'function' ? dispose : () => {}
+    },
+  }
+  registerRoutes(connectionCtx, { ctx, entry: { id: 'include:file-control-engine' } }, state, ledger, capture)
+  return { routes, state, record, edits }
+}
+
+function request(url, options) {
+  return new Request(`http://localhost${url}`, options)
+}
+
+test('route table contains every documented endpoint', () => {
+  const { routes } = makeHarness()
+  for (const path of [
+    '/api/file-control.turns', '/api/file-control.turn', '/api/file-control.diff',
+    '/api/file-control.config', '/api/file-control.review/preview',
+    '/api/file-control.review/keep', '/api/file-control.review/revert',
+  ]) {
+    assert.ok(routes.has(path), `missing ${path}`)
+  }
+})
+
+test('turns and turn routes return the merged view', async () => {
+  const { routes } = makeHarness()
+  const turnsResponse = await routes.get('/api/file-control.turns').fetch(request('/api/file-control.turns?sessionId=s1'))
+  assert.equal(turnsResponse.status, 200)
+  const turns = await turnsResponse.json()
+  assert.equal(turns.latestTurn, 1)
+  assert.equal(turns.turns[0].denied, 1)
+  assert.equal(turns.turns[0].changedFiles, 2)
+  assert.equal(turns.turns[0].readFiles, 1)
+  assert.equal(turns.policy.autoOpen, 'changes')
+
+  const turnResponse = await routes.get('/api/file-control.turn').fetch(request('/api/file-control.turn?sessionId=s1&turn=1'))
+  assert.equal(turnResponse.status, 200)
+  const turn = await turnResponse.json()
+  assert.equal(turn.turn, 1)
+  assert.equal(turn.reads[0].display, 'a.ts')
+  assert.equal(turn.searches[0].pattern, 'TODO')
+  assert.equal(turn.denied[0].path, 'secret/s.txt')
+  assert.ok(Array.isArray(turn.files))
+  assert.equal(turn.review.plan[0].before, undefined, 'captured content must never reach the browser')
+  assert.ok(turn.counts.changed >= 1)
+})
+
+test('diff route serves the workspace comparison', async () => {
+  const { routes } = makeHarness()
+  const response = await routes.get('/api/file-control.diff').fetch(request('/api/file-control.diff?sessionId=s1&turn=1&index=0'))
+  assert.equal(response.status, 200)
+  const diff = await response.json()
+  assert.equal(diff.kind, 'text')
+  assert.deepEqual(diff.hunks[0].lines, ['-old', '+new'])
+})
+
+test('config route reads and persists a candidate', async () => {
+  const { routes, state, edits } = makeHarness()
+  const getResponse = await routes.get('/api/file-control.config').fetch(request('/api/file-control.config'))
+  assert.equal(getResponse.status, 200)
+  assert.equal((await getResponse.json()).config.autoOpen, 'changes')
+
+  const postResponse = await routes.get('/api/file-control.config').fetch(request('/api/file-control.config', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ config: { ...state.config, autoOpen: 'off' } }),
+  }))
+  assert.equal(postResponse.status, 200)
+  const saved = await postResponse.json()
+  assert.equal(saved.config.autoOpen, 'off')
+  assert.equal(edits.length, 1)
+  assert.equal(state.config.autoOpen, 'off')
+})
+
+test('review routes preview, keep and revert', async () => {
+  const { routes } = makeHarness()
+  const preview = await routes.get('/api/file-control.review/preview').fetch(request('/api/file-control.review/preview', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 's1', turn: 1 }),
+  }))
+  assert.equal(preview.status, 200)
+  const previewBody = await preview.json()
+  assert.equal(previewBody.plan.length, 1)
+  assert.equal(previewBody.plan[0].before, undefined)
+
+  const keep = await routes.get('/api/file-control.review/keep').fetch(request('/api/file-control.review/keep', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 's1', turn: 1 }),
+  }))
+  assert.equal(keep.status, 200)
+  assert.equal((await keep.json()).status, 'kept')
+
+  const revert = await routes.get('/api/file-control.review/revert').fetch(request('/api/file-control.review/revert', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 's1', turn: 1 }),
+  }))
+  assert.equal(revert.status, 200)
+  assert.equal((await revert.json()).status, 'reverted')
+})
+
+test('unknown sessions and turns answer structured 404s', async () => {
+  const { routes } = makeHarness()
+  const unknownSession = await routes.get('/api/file-control.turn').fetch(request('/api/file-control.turn?sessionId=nope&turn=1'))
+  assert.equal(unknownSession.status, 404)
+  assert.equal((await unknownSession.json()).error.code, 'SESSION_NOT_LIVE')
+  const unknownTurn = await routes.get('/api/file-control.turn').fetch(request('/api/file-control.turn?sessionId=s1&turn=99'))
+  assert.equal(unknownTurn.status, 404)
+  assert.equal((await unknownTurn.json()).error.code, 'TURN_NOT_FOUND')
+})

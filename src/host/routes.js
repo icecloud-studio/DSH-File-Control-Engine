@@ -1,0 +1,350 @@
+/**
+ * Authenticated browser routes: turn summaries, per-turn activity, diffs,
+ * configuration, and the keep/revert review. Registered only when a
+ * `connection` is mounted (Web profile); the guard works without them.
+ *
+ * Route registration runs on the connection-scoped context; every service read
+ * and the config-editor entry use the plugin's ROOT context/host, because
+ * `ctx.inject()` callbacks run in a nested fiber whose `fiber.entry` is not the
+ * profile row entry.
+ */
+import { publicConfig, validateCandidate } from './config.js'
+import { mergeTurn } from './merge.js'
+import { compileRules } from './rules.js'
+import { saveConfig } from './save.js'
+import { displayPath, normalizePath } from './util.js'
+
+/** JSON response with no-store caching. */
+function json(value, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  })
+}
+
+/** Structured error response. */
+function failure(code, message, status = 400, details) {
+  return json({ error: { code, message, ...(details === undefined ? {} : { details }) } }, status)
+}
+
+/** Parse a positive safe integer query value. */
+function integerParam(value) {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return undefined
+  const number = Number(value)
+  return Number.isSafeInteger(number) && number >= 0 ? number : undefined
+}
+
+/** Resolve a live session and make sure its ledger is built. */
+function liveSession(ctx, ledger, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+  let session
+  try {
+    session = ctx.sessions.get(sessionId)
+  } catch {
+    session = undefined
+  }
+  if (session === undefined) return undefined
+  ledger.ensure(session)
+  return session
+}
+
+/** The session working directory, from the ledger or the durable header. */
+function cwdOf(ledger, sessionId, session) {
+  const fromLedger = ledger.get(sessionId)?.cwd
+  if (typeof fromLedger === 'string' && fromLedger.length > 0) return fromLedger
+  return typeof session?.header?.cwd === 'string' ? session.header.cwd : undefined
+}
+
+/** Read the workspace-change summary for one turn, if the service is mounted. */
+function summaryOf(ctx, sessionId, record) {
+  const service = ctx.get('workspaceChanges')
+  if (service === undefined || record.changesSeq === null) return null
+  try {
+    return service.summary(sessionId, record.changesSeq) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Build the merged view for one turn. */
+function viewOf(ctx, ledger, sessionId, session, record) {
+  const cwd = cwdOf(ledger, sessionId, session)
+  const summary = summaryOf(ctx, sessionId, record)
+  const merged = mergeTurn(record, summary, cwd)
+  return { cwd, summary, merged }
+}
+
+/** Strip captured file contents from a review view before it reaches the browser. */
+function publicReview(review) {
+  if (review === undefined || review === null) return null
+  return {
+    ...review,
+    plan: review.plan.map(item => ({
+      path: item.path,
+      display: item.display,
+      action: item.action,
+    })),
+  }
+}
+
+/** Map recorded touches to browser-friendly rows with display paths. */
+function touches(list, cwd) {
+  return (Array.isArray(list) ? list : []).map(entry => {
+    const absolute = normalizePath(entry.path, cwd) ?? entry.path
+    return {
+      path: absolute,
+      display: displayPath(absolute, cwd),
+      via: entry.via,
+      seq: entry.seq,
+      ok: entry.ok !== false,
+    }
+  })
+}
+
+/** Read a JSON request body, answering a structured 400 when it is malformed. */
+async function bodyOf(request) {
+  try {
+    return await request.json()
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Register the routes on the connection service.
+ * @param connectionCtx - context that carries `connection`.
+ * @param host - `{ ctx, entry }` of the plugin row's root context.
+ * @param state - plugin state (config, compiled rules).
+ * @param ledger - turn ledger.
+ * @param capture - capture/review controller.
+ */
+export function registerRoutes(connectionCtx, host, state, ledger, capture) {
+  const connection = connectionCtx.connection
+  if (connection === undefined || connection.fetch === undefined) return
+  const ctx = host.ctx
+
+  const handleTurns = async (request) => {
+    const url = new URL(request.url, 'http://localhost')
+    const sessionId = url.searchParams.get('sessionId') ?? ''
+    const session = liveSession(ctx, ledger, sessionId)
+    if (session === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live in the current Host process.', 404)
+    const records = ledger.turns(sessionId)
+    const latest = records.at(-1)
+    const cwd = cwdOf(ledger, sessionId, session)
+    return json({
+      sessionId,
+      latestTurn: latest === undefined ? null : latest.turn,
+      turns: records.map(record => {
+        // The catalog's counts must mean the same thing as the panel's: distinct
+        // merged files, not raw tool-call touches.
+        const merged = mergeTurn(record, summaryOf(ctx, sessionId, record), cwd)
+        return {
+          turn: record.turn,
+          ended: record.ended,
+          startedAt: record.startedAt,
+          reads: record.reads.length,
+          writes: record.writes.length,
+          deletes: record.deletes.length,
+          searches: record.searches.length,
+          shell: record.shell.length,
+          denied: record.denied.length,
+          changed: record.changesSeq !== null,
+          hasReview: record.captures.size > 0,
+          reviewStatus: record.review?.status ?? 'none',
+          truncated: record.truncated,
+          changedFiles: merged.changedCount,
+          readFiles: merged.readCount,
+          blockedFiles: merged.blockedCount,
+        }
+      }),
+      policy: {
+        autoOpen: state.config.autoOpen,
+        protection: {
+          mode: state.config.protection.mode,
+          shellMode: state.config.protection.shellMode,
+          rules: state.config.protection.rules.map(rule => ({ path: rule.path, note: rule.note })),
+        },
+        review: { revertEnabled: state.config.review.revertEnabled },
+        retentionTurns: state.config.retentionTurns,
+      },
+    })
+  }
+
+  const handleTurn = async (request) => {
+    const url = new URL(request.url, 'http://localhost')
+    const sessionId = url.searchParams.get('sessionId') ?? ''
+    const turn = integerParam(url.searchParams.get('turn') ?? '')
+    const session = liveSession(ctx, ledger, sessionId)
+    if (session === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live in the current Host process.', 404)
+    const record = ledger.turn(sessionId, turn)
+    if (record === undefined) return failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded for this session.`, 404)
+    const { cwd, summary, merged } = viewOf(ctx, ledger, sessionId, session, record)
+    const review = await capture.buildReview(sessionId, turn, merged.files)
+    const degraded = []
+    if (ctx.get('workspaceChanges') === undefined) degraded.push('no-workspace-changes')
+    if (record.changesSeq === null) degraded.push('no-changes-event')
+    else if (summary === null) degraded.push('changes-unavailable')
+    if (record.truncated) degraded.push('truncated')
+    return json({
+      turn: record.turn,
+      ended: record.ended,
+      startedAt: record.startedAt,
+      reads: touches(record.reads, cwd),
+      writes: touches(record.writes, cwd),
+      deletes: touches(record.deletes, cwd),
+      searches: record.searches.map(search => ({
+        tool: search.tool,
+        pattern: search.pattern,
+        path: typeof search.path === 'string' ? displayPath(normalizePath(search.path, cwd) ?? search.path, cwd) : undefined,
+        include: search.include,
+        seq: search.seq,
+        ok: search.ok !== false,
+      })),
+      shell: record.shell.map(entry => ({
+        command: entry.command,
+        workdir: entry.workdir,
+        seq: entry.seq,
+        ok: entry.ok !== false,
+      })),
+      others: record.others.map(entry => ({
+        tool: entry.tool,
+        path: typeof entry.path === 'string' ? displayPath(normalizePath(entry.path, cwd) ?? entry.path, cwd) : undefined,
+        seq: entry.seq,
+        ok: entry.ok !== false,
+      })),
+      denied: record.denied.map(entry => ({
+        tool: entry.tool,
+        path: entry.display,
+        rule: entry.rule,
+        seq: entry.seq,
+      })),
+      changed: summary === null
+        ? null
+        : { seq: record.changesSeq, total: summary.total, added: summary.added, deleted: summary.deleted, files: summary.files.length },
+      files: merged.files,
+      counts: { changed: merged.changedCount, read: merged.readCount, blocked: merged.blockedCount },
+      review: publicReview(review),
+      truncated: record.truncated,
+      degraded,
+    })
+  }
+
+  const handleDiff = async (request) => {
+    const url = new URL(request.url, 'http://localhost')
+    const sessionId = url.searchParams.get('sessionId') ?? ''
+    const turn = integerParam(url.searchParams.get('turn') ?? '')
+    const index = integerParam(url.searchParams.get('index') ?? '')
+    const session = liveSession(ctx, ledger, sessionId)
+    if (session === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live in the current Host process.', 404)
+    const record = ledger.turn(sessionId, turn)
+    if (record === undefined) return failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded.`, 404)
+    const service = ctx.get('workspaceChanges')
+    if (service === undefined || record.changesSeq === null) {
+      return failure('DIFF_UNAVAILABLE', 'Workspace comparisons are not available for this turn.', 409)
+    }
+    const summary = summaryOf(ctx, sessionId, record)
+    if (summary === null) return failure('DIFF_UNAVAILABLE', 'The workspace comparison was not retained for this turn.', 409)
+    if (index === undefined || index >= summary.files.length) {
+      return failure('DIFF_INDEX', 'The requested file index is outside this turn.', 400)
+    }
+    try {
+      const diff = await service.diff(sessionId, record.changesSeq, index, request.signal)
+      if (diff === undefined) return failure('DIFF_UNAVAILABLE', 'The comparison is no longer available.', 409)
+      return json(diff)
+    } catch (error) {
+      return failure('DIFF_FAILED', error instanceof Error ? error.message : String(error), 409)
+    }
+  }
+
+  const handleConfigGet = async () => json({ config: publicConfig(state.config) })
+
+  const handleConfigPost = async (request) => {
+    const body = await bodyOf(request)
+    if (body === undefined) return failure('INVALID_JSON', 'The request body is not valid JSON.', 400)
+    const candidate = body !== null && typeof body === 'object' && 'config' in body ? body.config : body
+    let next
+    try {
+      next = validateCandidate(candidate)
+    } catch (error) {
+      return failure('INVALID_CONFIG', error instanceof Error ? error.message : String(error), 400)
+    }
+    const saved = await saveConfig(host, next)
+    if (saved.ok !== true) {
+      return failure(saved.code ?? 'SAVE_FAILED', saved.message ?? 'The configuration could not be saved.', saved.code === 'NO_EDITOR' ? 501 : 409)
+    }
+    state.config = next
+    state.compiledRules = compileRules(next.protection.rules)
+    return json({ config: publicConfig(state.config), pending: saved.pending === true })
+  }
+
+  const handleConfig = async (request) => request.method === 'POST' ? handleConfigPost(request) : handleConfigGet()
+
+  const handlePreview = async (request) => {
+    const body = await bodyOf(request)
+    if (body === undefined) return failure('INVALID_JSON', 'The request body is not valid JSON.', 400)
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
+    const turn = integerParam(String(body?.turn ?? ''))
+    const session = liveSession(ctx, ledger, sessionId)
+    if (session === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live in the current Host process.', 404)
+    const record = ledger.turn(sessionId, turn)
+    if (record === undefined) return failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded.`, 404)
+    const { merged } = viewOf(ctx, ledger, sessionId, session, record)
+    const review = await capture.buildReview(sessionId, turn, merged.files)
+    if (review === undefined) return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
+    return json(publicReview(review))
+  }
+
+  const handleKeep = async (request) => {
+    const body = await bodyOf(request)
+    if (body === undefined) return failure('INVALID_JSON', 'The request body is not valid JSON.', 400)
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
+    const turn = integerParam(String(body?.turn ?? ''))
+    if (liveSession(ctx, ledger, sessionId) === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live.', 404)
+    const status = capture.keep(sessionId, turn)
+    if (status === undefined) return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
+    return json({ status })
+  }
+
+  const handleRevert = async (request) => {
+    const body = await bodyOf(request)
+    if (body === undefined) return failure('INVALID_JSON', 'The request body is not valid JSON.', 400)
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
+    const turn = integerParam(String(body?.turn ?? ''))
+    if (liveSession(ctx, ledger, sessionId) === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live.', 404)
+    const outcome = await capture.revert(sessionId, turn)
+    if (outcome.code === 'REVERT_CONFLICT') {
+      return failure('REVERT_CONFLICT', 'Some files changed after the turn ended; the revert was refused.', 409, { conflicts: outcome.conflicts })
+    }
+    if (outcome.code === 'REVIEW_UNAVAILABLE') {
+      return failure('REVIEW_UNAVAILABLE', `This turn cannot be reverted (${String(outcome.reason)}).`, 409)
+    }
+    if (outcome.code === 'NOTHING_TO_REVERT') return failure('NOTHING_TO_REVERT', 'This turn has no revertible file.', 400)
+    if (outcome.code !== 'OK') return failure(outcome.code, 'The turn is not available for a revert.', 404)
+    return json({ status: outcome.status, results: outcome.results })
+  }
+
+  const routes = [
+    { path: '/api/file-control.turns', methods: ['GET'], requestBody: 'buffered', fetch: handleTurns },
+    { path: '/api/file-control.turn', methods: ['GET'], requestBody: 'buffered', fetch: handleTurn },
+    { path: '/api/file-control.diff', methods: ['GET'], requestBody: 'buffered', fetch: handleDiff },
+    { path: '/api/file-control.config', methods: ['GET', 'POST'], requestBody: 'buffered', fetch: handleConfig },
+    { path: '/api/file-control.review/preview', methods: ['POST'], requestBody: 'buffered', fetch: handlePreview },
+    { path: '/api/file-control.review/keep', methods: ['POST'], requestBody: 'buffered', fetch: handleKeep },
+    { path: '/api/file-control.review/revert', methods: ['POST'], requestBody: 'buffered', fetch: handleRevert },
+  ]
+  connectionCtx.effect(() => {
+    const disposers = []
+    for (const route of routes) {
+      try {
+        disposers.push(connection.fetch.register(route))
+      } catch (error) {
+        ctx.logger?.warn?.(`file-control-engine: route ${route.path} failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return () => {
+      for (const dispose of disposers) {
+        if (typeof dispose === 'function') dispose()
+      }
+    }
+  })
+}

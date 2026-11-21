@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "File control engine",
+    "description": "Turn-level right-sidebar panel: files the agent read, modified, added, deleted or searched, with a Git-style diff, opened automatically when a turn changes files. Includes a compact guard for user-protected paths with denial audit, and a turn-end keep/revert review for tool-mediated text edits. The guard is a soft tool-layer policy, not a security boundary; shell text checks and revert scope are limited."
+  }
+}
