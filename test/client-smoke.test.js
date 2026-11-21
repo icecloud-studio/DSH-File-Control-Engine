@@ -196,6 +196,9 @@ test('registered components render their main branches without throwing', () => 
   assert.equal(merged.rows[1].left.text, 'b')
   assert.equal(merged.rows[1].right.text, 'B')
   assert.equal(merged.rows[2].left.no, 3)
+  const inline = api.inlineMergedRows(merged.rows)
+  assert.deepEqual(inline.map(line => line.type), ['same', 'del', 'add', 'same'])
+  assert.deepEqual(inline.map(line => line.prefix), [' ', '-', '+', ' '])
 
   const contextual = api.buildMergedRows('a\nb\nc\nD\ne\n', {
     hunks: [{ oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: [' c', '-d', '+D'] }],

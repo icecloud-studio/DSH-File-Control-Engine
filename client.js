@@ -532,18 +532,15 @@ window.__ModuleLoader__.load({
 .fce-file-tab .fce-head { flex:none; }
 .fce-file-tab h3 { font-size:12px; font-weight:600; margin:12px 0 6px; color:var(--dsw-alias-label-primary); }
 .fce-file-content { margin:0; padding:8px 10px; border:1px solid var(--dsw-alias-border-l1); border-radius:6px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; line-height:1.55; white-space:pre; overflow:auto; max-height:42vh; }
-.fce-merge { border:1px solid var(--dsw-alias-border-l1); border-radius:6px; overflow:auto; max-height:60vh; background:var(--dsw-alias-bg-layer-1); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; line-height:1.55; }
-.fce-merge-head { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); position:sticky; top:0; z-index:1; background:var(--dsw-alias-bg-layer-2); border-bottom:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); font-weight:600; }
-.fce-merge-head span { padding:4px 10px; }
-.fce-merge-head span + span { border-left:1px solid var(--dsw-alias-border-l1); }
-.fce-merge-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); border-top:1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 45%, transparent); }
-.fce-merge-cell { display:flex; min-width:0; gap:6px; padding:1px 8px; color:var(--dsw-alias-label-primary); }
-.fce-merge-cell + .fce-merge-cell { border-left:1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 45%, transparent); }
-.fce-merge-no { flex:none; min-width:34px; text-align:right; color:var(--dsw-alias-label-secondary); user-select:none; }
-.fce-merge-prefix { flex:none; width:12px; color:var(--dsw-alias-label-secondary); user-select:none; }
-.fce-merge-text { min-width:0; white-space:pre; overflow-x:auto; }
-.fce-merge-del .fce-merge-cell.left, .fce-merge-change .fce-merge-cell.left { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
-.fce-merge-add .fce-merge-cell.right, .fce-merge-change .fce-merge-cell.right { background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent); }
+.fce-inline { border:1px solid var(--dsw-alias-border-l1); border-radius:6px; overflow:auto; max-height:60vh; background:var(--dsw-alias-bg-layer-1); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; line-height:1.55; }
+.fce-inline-head { position:sticky; top:0; z-index:1; padding:4px 10px; background:var(--dsw-alias-bg-layer-2); border-bottom:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); font-weight:600; }
+.fce-inline-row { display:flex; gap:6px; padding:1px 8px; border-top:1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 45%, transparent); color:var(--dsw-alias-label-primary); }
+.fce-inline-row:first-of-type { border-top:0; }
+.fce-inline-no { flex:none; min-width:38px; text-align:right; color:var(--dsw-alias-label-secondary); user-select:none; }
+.fce-inline-prefix { flex:none; width:12px; color:var(--dsw-alias-label-secondary); user-select:none; }
+.fce-inline-text { min-width:0; white-space:pre; overflow-x:auto; }
+.fce-inline-del { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
+.fce-inline-add { background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent); }
 .fce-chips { display:flex; flex-wrap:wrap; gap:6px; padding:8px 12px 0; flex:none; }
 .fce-chip { font-size:11px; color:var(--dsw-alias-label-secondary); border:1px solid var(--dsw-alias-border-l1); border-radius:999px; padding:1px 8px; }
 .fce-chip-danger { color:var(--dsw-alias-state-error-primary); border-color:var(--dsw-alias-state-error-primary); }
@@ -1278,12 +1275,23 @@ window.__ModuleLoader__.load({
       return { rows, truncated: hitLimit }
     }
 
-    /** One side of a merged file row. */
-    function MergeCell({ cell, side, prefix, t }) {
-      return h('div', { className: `fce-merge-cell ${side}` },
-        h('span', { className: 'fce-merge-no' }, cell?.no ?? ''),
-        h('span', { className: 'fce-merge-prefix' }, prefix ?? ''),
-        h('span', { className: 'fce-merge-text' }, cell?.text ?? ''))
+    /** Flatten aligned before/after rows into one merged inline column. */
+    function inlineMergedRows(rows) {
+      const out = []
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (row.type === 'same') {
+          const cell = row.right ?? row.left
+          if (cell !== undefined) out.push({ no: cell.no, text: cell.text, prefix: ' ', type: 'same' })
+        } else if (row.type === 'del') {
+          if (row.left !== undefined) out.push({ no: row.left.no, text: row.left.text, prefix: '-', type: 'del' })
+        } else if (row.type === 'add') {
+          if (row.right !== undefined) out.push({ no: row.right.no, text: row.right.text, prefix: '+', type: 'add' })
+        } else if (row.type === 'change') {
+          if (row.left !== undefined) out.push({ no: row.left.no, text: row.left.text, prefix: '-', type: 'del' })
+          if (row.right !== undefined) out.push({ no: row.right.no, text: row.right.text, prefix: '+', type: 'add' })
+        }
+      }
+      return out
     }
 
     /* ------------------------------------------------------------------ */
@@ -1312,6 +1320,7 @@ window.__ModuleLoader__.load({
         () => buildMergedRows(data?.content ?? '', diff, data?.lineLimit ?? 5000),
         [data?.content, data?.lineLimit, diff],
       )
+      const lines = useMemo(() => inlineMergedRows(merged.rows), [merged.rows])
       const header = data === null ? t('fileTab.title') : data.display
       return h('div', { className: 'fce-root fce-file-tab' },
         h(StyleTag),
@@ -1329,27 +1338,16 @@ window.__ModuleLoader__.load({
             : null,
           diffState.status === 'loading' ? h('div', { className: 'fce-note' }, t('fileTab.loading')) : null,
           diffState.status === 'error' ? h('div', { className: 'fce-note fce-danger' }, t('fileTab.noDiff')) : null,
-          merged.rows.length > 0
-            ? h('div', { className: 'fce-merge' },
-              h('div', { className: 'fce-merge-head' },
-                h('span', null, t('fileTab.before')),
-                h('span', null, t('fileTab.after'))),
-              merged.rows.map((row, rowIndex) => h('div', {
-                key: rowIndex,
-                className: `fce-merge-row fce-merge-${row.type}`,
+          lines.length > 0
+            ? h('div', { className: 'fce-inline' },
+              h('div', { className: 'fce-inline-head' }, t('fileTab.after')),
+              lines.map((line, lineIndex) => h('div', {
+                key: lineIndex,
+                className: `fce-inline-row fce-inline-${line.type}`,
               },
-              h(MergeCell, {
-                cell: row.left,
-                side: 'left',
-                prefix: row.type === 'same' ? ' ' : row.type === 'add' ? '' : '-',
-                t,
-              }),
-              h(MergeCell, {
-                cell: row.right,
-                side: 'right',
-                prefix: row.type === 'same' ? ' ' : row.type === 'del' ? '' : '+',
-                t,
-              }))),
+              h('span', { className: 'fce-inline-no' }, line.no),
+              h('span', { className: 'fce-inline-prefix' }, line.prefix),
+              h('span', { className: 'fce-inline-text' }, line.text))),
               merged.truncated
                 ? h('div', { className: 'fce-note' }, t('fileTab.truncated', { limit: String(data?.lineLimit ?? 5000) }))
                 : null)
@@ -1722,7 +1720,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'sessions', 'uiWorkspace'],
       apply,
       // Namespaced render surface for the plugin's own offline smoke tests.
-      __test: { PanelBody, FilePanel, FileRow, buildMergedRows, DiffView, ReviewBar, TurnTailChip, SettingsPage, PluginRowSettings },
+      __test: { PanelBody, FilePanel, FileRow, buildMergedRows, inlineMergedRows, DiffView, ReviewBar, TurnTailChip, SettingsPage, PluginRowSettings },
     }
 
     /** Register every contribution and the automatic-opening controller. */

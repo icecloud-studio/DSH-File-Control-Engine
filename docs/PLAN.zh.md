@@ -448,7 +448,7 @@ ctx.effect(() => {
 
 - 注册第二个 `sidebarRightTabs` 类型（kind `file-control-file`）及对应 `sidebar.right.pane.tab` body。
 - 双击带 diff 的文件行：`ctx.sidebarRight.openTab('file-control-file', { params: { turn, index } })`。
-- FilePanel 并行请求 `/api/file-control.file`（整文件当前内容）与 `/api/file-control.diff`；`buildMergedRows` 把未改动行、删除行、增加行合成为修改前/修改后左右对齐的整文件视图；整文件受 `ui.maxFileBytes`、行数受 `ui.maxFileLines` 限制。
+- FilePanel 并行请求 `/api/file-control.file`（整文件当前内容）与 `/api/file-control.diff`；`buildMergedRows` 生成完整文件语义，`inlineMergedRows` 展平成单栏：未改动行、删除行、增加行按位置内联，不显示左侧原文件栏或额外文本框；整文件受 `ui.maxFileBytes`、行数受 `ui.maxFileLines` 限制。
 - 面板主体通过注册 `inject` 获得 `openFileTab`，不依赖模块级全局。
 
 ### 8.6 设置页
