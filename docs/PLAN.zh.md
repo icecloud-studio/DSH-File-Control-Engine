@@ -353,6 +353,13 @@ Every tool and subagent is denied access to this location. Do not retry through 
 - 读取：live 但 summary 不可用、或会话非 live 时，`/turns`、`/turn`、`/diff` 回退到持久化 payload；`preview`/`keep`/`revert` 优先 live captures，否则用持久化 captures。
 - 裁剪：单文件 `maxFileBytes`、单 diff `maxDiffBytes`、单轮 `maxTurnBytes`、每会话 `maxSessionBytes`、保留轮数 `turns`；先丢 diff，再裁前像，超会话上限则不写。
 
+### 7.8.2 自算 diff（textdiff.js）
+
+- `turn/end` 冻结前像后，只对**有前像且不在 workspace summary** 的文本文件读取当前内容，按 common prefix/suffix 生成单 hunk 的粗粒度 diff（O(n)，受 `review.maxSelfDiffLines` 限制）。
+- 索引从 summary 文件数之后分配；`mergeTurn` 把这些行的 `index`/`added`/`deleted` 与 `selfDiff` 标记补上。
+- `/diff` 优先返回 `record.selfDiffs` 的条目；历史 payload 同时保存自算 diff，重启后仍可展开。
+- 不扫描工作区、不读没有前像的文件；shell/MCP 单独改动仍无 diff。
+
 ### 7.9 配置与保存（config.js / save.js）
 
 - `Config` 用 schemastery 描述（`protection`、`autoOpen`、`retentionTurns`、`review`、`history`、`ui`）；`apply` 内做值校验（枚举、范围、路径非空）。所有数值上限在设置页可改，`ui.maxFileBytes` 控制独立文件标签的整文件预览上限。
@@ -521,7 +528,7 @@ ctx.effect(() => {
 | `host-smoke.test.js` | `apply` 装配 + 假事件折叠 → `/turn` → 捕获 → `/preview` → `/revert` 全链路 |
 | `client-smoke.test.js` | 浏览器模块工厂、locale、页签/芯片/设置页注册与自动打开控制器装配 |
 
-当前结果：12 个文件、67 项全部通过。
+当前结果：14 个文件、73 项全部通过。
 
 ### 10.2 安装/联调
 

@@ -24,6 +24,7 @@ function createTurn(turn, time) {
     changesSeq: null,
     truncated: false,
     captures: new Map(),
+    selfDiffs: new Map(),
     review: { status: 'pending', frozen: null },
   }
 }

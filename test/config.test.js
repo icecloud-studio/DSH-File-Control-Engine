@@ -13,6 +13,8 @@ test('normalizeConfig applies defaults for an empty config', () => {
   assert.equal(config.review.revertEnabled, true)
   assert.equal(config.review.retainTurns, 1)
   assert.equal(config.review.maxMemoryBytes, 32 * 1024 * 1024)
+  assert.equal(config.review.selfDiff, true)
+  assert.equal(config.review.maxSelfDiffLines, 4000)
   assert.equal(config.history.mode, 'full')
   assert.equal(config.history.turns, 1)
   assert.equal(config.history.maxSessionBytes, 32 * 1024 * 1024)
@@ -23,7 +25,7 @@ test('normalizeConfig applies defaults for an empty config', () => {
 test('numeric caps and history mode are clamped/validated independently', () => {
   const warnings = []
   const config = normalizeConfig({
-    review: { retainTurns: 999, maxMemoryBytes: 1, maxFiles: 0, maxFileBytes: 1 },
+    review: { retainTurns: 999, maxMemoryBytes: 1, maxFiles: 0, maxFileBytes: 1, selfDiff: false, maxSelfDiffLines: 1 },
     history: { mode: 'forever', turns: 0, maxFiles: 9999, maxDiffBytes: 1, maxTurnBytes: 1, maxSessionBytes: 1 },
     ui: { maxOpenDiffs: 100, maxFileBytes: 1 },
   }, message => warnings.push(message))
@@ -31,6 +33,8 @@ test('numeric caps and history mode are clamped/validated independently', () => 
   assert.equal(config.review.maxMemoryBytes, 1024 * 1024)
   assert.equal(config.review.maxFiles, 1)
   assert.equal(config.review.maxFileBytes, 4096)
+  assert.equal(config.review.selfDiff, false)
+  assert.equal(config.review.maxSelfDiffLines, 100)
   assert.equal(config.history.mode, 'full')
   assert.equal(config.history.turns, 1)
   assert.equal(config.history.maxFiles, 500)
@@ -74,4 +78,5 @@ test('publicConfig exposes only the browser-safe shape', () => {
   assert.equal(published.history.mode, 'full')
   assert.equal(published.ui.maxOpenDiffs, 3)
   assert.equal(published.ui.maxFileBytes, 2 * 1024 * 1024)
+  assert.equal(published.review.selfDiff, true)
 })

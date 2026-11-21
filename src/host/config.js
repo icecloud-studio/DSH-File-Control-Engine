@@ -29,6 +29,8 @@ export const DEFAULTS = Object.freeze({
     maxFileBytes: 524288,
     retainTurns: 1,
     maxMemoryBytes: 32 * 1024 * 1024,
+    selfDiff: true,
+    maxSelfDiffLines: 4000,
   }),
   history: Object.freeze({
     mode: 'full',
@@ -115,6 +117,8 @@ export function normalizeConfig(raw, warn = () => {}) {
   const revertEnabled = typeof reviewRaw.revertEnabled === 'boolean' ? reviewRaw.revertEnabled : DEFAULTS.review.revertEnabled
   const retainTurns = clampInt(reviewRaw.retainTurns, 1, 10, DEFAULTS.review.retainTurns)
   const maxMemoryBytes = clampInt(reviewRaw.maxMemoryBytes, 1024 * 1024, 512 * 1024 * 1024, DEFAULTS.review.maxMemoryBytes)
+  const selfDiff = typeof reviewRaw.selfDiff === 'boolean' ? reviewRaw.selfDiff : DEFAULTS.review.selfDiff
+  const maxSelfDiffLines = clampInt(reviewRaw.maxSelfDiffLines, 100, 20000, DEFAULTS.review.maxSelfDiffLines)
 
   const historyRaw = isRecord(source.history) ? source.history : {}
   let historyMode = typeof historyRaw.mode === 'string' ? historyRaw.mode : DEFAULTS.history.mode
@@ -141,7 +145,7 @@ export function normalizeConfig(raw, warn = () => {}) {
     protection: { mode, rules, shellMode },
     autoOpen,
     retentionTurns,
-    review: { revertEnabled, maxFiles, maxFileBytes, retainTurns, maxMemoryBytes },
+    review: { revertEnabled, maxFiles, maxFileBytes, retainTurns, maxMemoryBytes, selfDiff, maxSelfDiffLines },
     history,
     ui,
   }

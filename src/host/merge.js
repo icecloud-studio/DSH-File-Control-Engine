@@ -107,10 +107,18 @@ export function mergeTurn(record, summary, cwd) {
   }
 
   const files = [...rows.values()].map(row => {
-    const capture = record?.captures instanceof Map ? record.captures.get(pathKey(row.path)) : undefined
+    const key = pathKey(row.path)
+    const capture = record?.captures instanceof Map ? record.captures.get(key) : undefined
     if (capture !== undefined && capture.kind === 'text') {
       if (capture.before === null && capture.afterExists !== false) row.hint = 'add'
       else if (capture.afterExists === false) row.hint = 'delete'
+    }
+    const self = record?.selfDiffs instanceof Map ? record.selfDiffs.get(key) : undefined
+    if (self !== undefined && row.index === undefined) {
+      row.index = self.index
+      row.added = Number.isSafeInteger(self.added) ? self.added : 0
+      row.deleted = Number.isSafeInteger(self.deleted) ? self.deleted : 0
+      row.selfDiff = true
     }
     const mark = markOf(row)
     return {
@@ -125,6 +133,7 @@ export function mergeTurn(record, summary, cwd) {
       added: row.added,
       deleted: row.deleted,
       index: row.index,
+      selfDiff: row.selfDiff === true ? true : undefined,
       binary: row.binary === true ? true : undefined,
       oversized: row.oversized === true ? true : undefined,
     }

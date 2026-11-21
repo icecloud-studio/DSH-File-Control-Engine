@@ -15,6 +15,7 @@ DSH（DeepSeek Harness）插件：按**回合**展示 Agent 读取、修改、�
 ## 面板内容
 
 - **改动文件**：修改 `M` / 新增 `A` / 删除 `D` / 被拦截 `B`，带 `+N/-N`；点击展开 unified diff（`@@` 头、旧/新行号、新增绿底、删除红底）。**双击有 diff 的文件行**，在独立侧栏标签「文件与 diff」中打开完整当前文件并同时查看本轮 diff。
+- **自算 diff**：如果某个文件被文件工具修改、但工作区 summary 没有记录（净零、被忽略、非 git 等），插件会用捕获的前像与回合结束时的内容自行补算 diff，并标记「自算」。这只处理有前像的文件；shell/MCP 单独修改且无前像的文件仍无法生成 diff。
 - **读取文件**：`read` / `read_image` / `str_replace_editor view` 的目标。
 - **搜索**：`grep` / `glob` 的模式与范围。
 - **Shell**：本轮的 shell 命令（截断），并提示无法逐文件追踪。
@@ -40,6 +41,8 @@ shell 策略：`scan`（默认，命令文本命中保护路径即拒）、`deny
 | `review.maxFiles` / `maxFileBytes` | 50 / 512 KiB | 每轮前像文件数 / 单文件大小 |
 | `review.retainTurns` | 1 | 内存中保留前像的回合数（更早的前像释放） |
 | `review.maxMemoryBytes` | 32 MiB | 每会话前像内存上限 |
+| `review.selfDiff` | `true` | 对工作区未记录、但有前像的文件自行补算 diff |
+| `review.maxSelfDiffLines` | 4000 | 自算 diff 的行数上限 |
 | `ui.maxOpenDiffs` | 3 | 面板同时展开的 diff 数 |
 | `ui.maxFileBytes` | 2 MiB | 独立「文件与 diff」标签的整文件预览上限 |
 | `history.mode` | `full` | `off` / `diffs`（仅显示）/ `full`（含前像，可重启后撤销） |

@@ -4,6 +4,7 @@ import test from 'node:test'
 import { normalizeConfig } from '../src/host/config.js'
 import { registerRoutes } from '../src/host/routes.js'
 import { compileRules } from '../src/host/rules.js'
+import { pathKey } from '../src/host/util.js'
 
 const root = process.platform === 'win32' ? 'C:\\work' : '/work'
 const join = name => `${root}${sep}${name}`
@@ -24,6 +25,7 @@ function makeRecord() {
     changesSeq: 10,
     truncated: false,
     captures: new Map(),
+    selfDiffs: new Map(),
     review: { status: 'none', frozen: null },
   }
 }
@@ -201,6 +203,27 @@ test('the file route serves a whole file for the separate tab', async () => {
   assert.equal(body.content, 'hello')
   assert.equal(body.index, 0)
   assert.equal(typeof body.display, 'string')
+})
+
+test('self-computed diffs are served for indexes outside the workspace summary', async () => {
+  const { routes, record } = makeHarness()
+  const extra = join('c.ts')
+  record.writes.push({ path: extra, via: 'edit', seq: 7, ok: true })
+  record.selfDiffs.set(pathKey(extra), {
+    index: 2,
+    added: 1,
+    deleted: 1,
+    diff: { kind: 'text', display: 'c.ts', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }] },
+  })
+  const turnResponse = await routes.get('/api/file-control.turn').fetch(request('/api/file-control.turn?sessionId=s1&turn=1'))
+  assert.equal(turnResponse.status, 200)
+  const turn = await turnResponse.json()
+  const row = turn.files.find(file => file.display === 'c.ts')
+  assert.equal(row.index, 2)
+  assert.equal(row.selfDiff, true)
+  const diffResponse = await routes.get('/api/file-control.diff').fetch(request('/api/file-control.diff?sessionId=s1&turn=1&index=2'))
+  assert.equal(diffResponse.status, 200)
+  assert.deepEqual((await diffResponse.json()).hunks[0].lines, ['-old', '+new'])
 })
 
 test('the turn catalog caches merged counts per record', async () => {

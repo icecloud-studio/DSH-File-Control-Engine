@@ -145,6 +145,17 @@ function turnFromPayload(payload, review) {
   }
 }
 
+/** Wait for the turn-end freeze/self-diff task when one is still running. */
+async function awaitTurnEnd(record) {
+  if (record?.review?.frozen !== null && record?.review?.frozen !== undefined) {
+    try {
+      await record.review.frozen
+    } catch {
+      // A failed freeze leaves derived data absent; the panel degrades.
+    }
+  }
+}
+
 /** Strip captured file contents from a review view before it reaches the browser. */
 function publicReview(review) {
   if (review === undefined || review === null) return null
@@ -298,6 +309,7 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     if (session === undefined) {
       return failure('SESSION_NOT_LIVE', 'This session is not live and has no persisted turn.', 404)
     }
+    await awaitTurnEnd(record)
     const { cwd, summary, merged } = viewOf(ctx, ledger, sessionId, session, record)
     const review = await capture.buildReview(sessionId, turn, merged.files)
     const degraded = []
@@ -357,6 +369,12 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     if (turn === undefined || index === undefined) return failure('DIFF_INDEX', 'turn and index must be non-negative integers.', 400)
     const session = liveSession(ctx, ledger, sessionId)
     const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
+    await awaitTurnEnd(record)
+    if (record !== undefined && record.selfDiffs instanceof Map) {
+      for (const entry of record.selfDiffs.values()) {
+        if (entry?.index === index && entry.diff !== undefined) return json(entry.diff)
+      }
+    }
     const summary = record === undefined ? null : summaryOf(ctx, sessionId, record)
     if (record !== undefined && summary !== null) {
       const service = ctx.get('workspaceChanges')
@@ -488,6 +506,7 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     const session = liveSession(ctx, ledger, sessionId)
     const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
     const persisted = await store.load(sessionId, turn)
+    await awaitTurnEnd(record)
     let files
     let cwd
     if (record !== undefined) {

@@ -8,6 +8,7 @@ import { displayPath, normalizePath, pathKey } from './util.js'
 import { matchPath } from './rules.js'
 import { nonRevertibleOf } from './merge.js'
 import { planRevert } from './revert.js'
+import { diffText } from './textdiff.js'
 
 /** Entry kinds recorded for a capture attempt. */
 const KIND = {
@@ -315,13 +316,59 @@ export function createCapture(ctx, state, ledger) {
     record.review.status = 'pending'
     const cwd = cwdOf(session)
     const task = (async () => {
-      for (const entry of record.captures.values()) {
+      const service = ctx.get('workspaceChanges')
+      let summary
+      try {
+        summary = service === undefined || record.changesSeq === null
+          ? null
+          : service.summary(session.id, record.changesSeq)
+      } catch {
+        summary = null
+      }
+      const summaryKeys = new Set()
+      for (const file of Array.isArray(summary?.files) ? summary.files : []) {
+        if (typeof file?.path !== 'string') continue
+        const absolute = normalizePath(file.path, cwd)
+        if (absolute !== undefined) summaryKeys.add(pathKey(absolute))
+      }
+      record.selfDiffs.clear()
+      let nextIndex = Array.isArray(summary?.files) ? summary.files.length : 0
+      for (const [key, entry] of record.captures) {
         if (entry.kind !== KIND.text) continue
         try {
           const target = await ctx.fs.resolve(entry.path, { cwd })
           const info = await ctx.fs.stat(target)
           entry.afterExists = info !== undefined
           entry.afterVersion = info?.version
+          if (state.config.review.selfDiff !== true || summaryKeys.has(key) || info === undefined) {
+            if (info === undefined && state.config.review.selfDiff === true && summaryKeys.has(key) === false) {
+              const diff = diffText(entry.before, null, {
+                path: entry.path,
+                display: entry.display,
+                maxLines: state.config.review.maxSelfDiffLines,
+              })
+              if (diff !== undefined) {
+                const added = diff.hunks.reduce((sum, hunk) => sum + hunk.newLines, 0)
+                const deleted = diff.hunks.reduce((sum, hunk) => sum + hunk.oldLines, 0)
+                record.selfDiffs.set(key, { index: nextIndex, added, deleted, diff })
+                nextIndex += 1
+              }
+            }
+            continue
+          }
+          if (typeof info.size === 'number' && info.size > state.config.review.maxFileBytes) continue
+          const after = await ctx.fs.readText(target)
+          if (typeof after !== 'string' || after.includes('\u0000')) continue
+          const diff = diffText(entry.before, after, {
+            path: entry.path,
+            display: entry.display,
+            maxLines: state.config.review.maxSelfDiffLines,
+          })
+          if (diff === undefined) continue
+          const added = diff.hunks.reduce((sum, hunk) => sum + hunk.newLines, 0)
+          const deleted = diff.hunks.reduce((sum, hunk) => sum + hunk.oldLines, 0)
+          record.selfDiffs.set(key, { index: nextIndex, added, deleted, diff })
+          nextIndex += 1
         } catch {
           entry.afterExists = undefined
           entry.afterVersion = undefined

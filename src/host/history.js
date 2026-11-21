@@ -318,6 +318,13 @@ export function createHistory(ctx, state, ledger) {
         if (diff !== undefined) payload.diffs[index] = diff
       }
     }
+    if (record.selfDiffs instanceof Map) {
+      for (const entry of record.selfDiffs.values()) {
+        if (entry === null || typeof entry !== 'object' || entry.diff === undefined) continue
+        if (JSON.stringify(entry.diff).length * 2 > state.config.history.maxDiffBytes) continue
+        payload.diffs[entry.index] = entry.diff
+      }
+    }
     // Prefer captures for rollback; shed diffs first when the turn exceeds its cap.
     let text = JSON.stringify(payload)
     if (text.length * 2 > state.config.history.maxTurnBytes) {
