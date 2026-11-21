@@ -306,8 +306,11 @@ export function createHistory(ctx, state, ledger) {
         ? {
           status: record.review?.status ?? 'pending',
           captures: serializeCaptures(record.captures, state.config.history.maxFileBytes),
+          decisions: record.review?.decisions instanceof Map
+            ? [...record.review.decisions.entries()].map(([path, status]) => ({ path, status }))
+            : [],
         }
-        : { status: 'unavailable', captures: [] },
+        : { status: 'unavailable', captures: [], decisions: [] },
       diffs: {},
       degraded: [],
     }
@@ -352,11 +355,12 @@ export function createHistory(ctx, state, ledger) {
     })
   }
 
-  /** Update the persisted review status after keep/revert. */
-  const updateReviewStatus = (sessionId, turn, status) => queue(sessionId, async () => {
+  /** Update the persisted review status and optional per-file decisions. */
+  const updateReviewStatus = (sessionId, turn, status, decisions) => queue(sessionId, async () => {
     const payload = await load(sessionId, turn)
     if (payload === undefined) return
     payload.review.status = status
+    if (Array.isArray(decisions)) payload.review.decisions = decisions
     await write(payload)
     await prune(sessionId)
   })

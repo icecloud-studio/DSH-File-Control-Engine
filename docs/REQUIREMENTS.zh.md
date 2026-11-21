@@ -94,7 +94,7 @@ DSH 的 Agent 在一次对话中可以自行读取、修改、删除工作区文
 7. 自动打开每回合只触发一次；用户切走或关闭后不会反复抢占；历史回合滚动/回看不触发。
 8. 运行中的回合：面板可手动打开并显示实时读取/工具足迹，但明确提示「本轮进行中」，diff 与改动摘要在回合结束后生成，不显示误导性的 `+0 -0`。
 9. 重启 DSH 后：`history.mode` 为 `diffs`/`full` 时从持久化历史回放文件清单与 diff；`full` 并保存前像时可继续撤销；`off` 或已淘汰的回合只回放账本足迹（diff 显示「无 diff」）。
-10. 双击带 diff 的文件行：在独立侧栏标签中打开当前完整文件，并在同页展示该轮 diff；整文件大小受 `ui.maxFileBytes` 限制，删除/二进制/超限显示说明。
+10. 双击带 diff 的文件行：在独立侧栏标签中打开完整当前文件与改动位置合并的视图（修改前/修改后左右对齐、未改动行保留、改动行高亮）；整文件大小受 `ui.maxFileBytes`、行数受 `ui.maxFileLines` 限制，删除/二进制/超限显示说明。
 11. 自算 diff：对有前像、但工作区 summary 未记录的改动文件，回合结束时读取当前内容并计算 diff（标记「自算」）；只处理未记录文件，受 `review.maxSelfDiffLines` 限制。无前像的 shell/MCP 改动仍无 diff。
 8. 面板关闭后重新打开，仍显示最近一回合；状态由 Host 数据重建。
 
@@ -158,6 +158,7 @@ DSH 的 Agent 在一次对话中可以自行读取、修改、删除工作区文
 5. 冲突保护：若文件在回合结束后又被修改（版本不匹配），或回合不是最新、会话正在运行、路径命中保护规则，则**拒绝整次撤销**，返回冲突清单。
 6. 撤销使用带版本期望的写入/删除，逐文件执行；部分失败时返回逐文件结果与剩余可重试项，不得静默吞掉。
 7. 持久化：`history.mode: full` 时最近一轮（默认 1 轮）的 captures 写入 `$DSH_HOME/state/file-control-engine/history`；重启后 `preview`/`revert` 使用持久化 captures，并在撤销前重新校验当前文件版本。`history.mode` 可为 `off`/`diffs`/`full`。
+8. 按文件审批：最新已结束回合的每个改动文件可单独「保留 / 撤销」；撤销只校验并写入该文件，冲突只拒绝该文件；每文件决策持久化，整体状态由待决定/保留/撤销/混合推导。整轮操作仍作用于未决定文件。
 7. 「保留修改」只做确认标记，不改变任何文件。
 8. 撤销与保留均为用户操作，模型无调用入口。
 
@@ -174,7 +175,7 @@ DSH 的 Agent 在一次对话中可以自行读取、修改、删除工作区文
 **规则**
 
 1. 「设置 → 文件管控引擎」，以及 DSH rc.5 的「插件 → 本插件 → `file-control-engine` 行 → 配置」，提供同一份设置：保护规则表格（增删、备注）、`autoOpen`、`shellMode`、`protection.mode`、撤销开关、内存/前像上限、`history.mode` 与落盘上限、同时展开 diff 数。
-2. 所有数值上限均可配置并有范围校验：`retentionTurns`、`review.maxFiles/maxFileBytes/retainTurns/maxMemoryBytes/maxSelfDiffLines`、`history.turns/maxFiles/maxFileBytes/maxDiffBytes/maxTurnBytes/maxSessionBytes`、`ui.maxOpenDiffs/maxFileBytes`。
+2. 所有数值上限均可配置并有范围校验：`retentionTurns`、`review.maxFiles/maxFileBytes/retainTurns/maxMemoryBytes/maxSelfDiffLines`、`history.turns/maxFiles/maxFileBytes/maxDiffBytes/maxTurnBytes/maxSessionBytes`、`ui.maxOpenDiffs/maxFileBytes/maxFileLines`。
 2. 目录选择使用 DSH 的目录选择能力；也可手动输入绝对路径。
 3. 保存经 profile 配置编辑器完成；失败（无编辑器、被更高层覆盖、校验失败）必须显示具体原因，不得假装成功。
 4. `/sentinel list | block <绝对路径> [--all] | unblock <绝对路径> | status` 提供命令行等价操作（仅用户可输入）。

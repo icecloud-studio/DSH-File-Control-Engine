@@ -189,6 +189,36 @@ test('registered components render their main branches without throwing', () => 
   assert.match(textOf(fileTree), /fileTab\.title/)
   assert.match(textOf(fileTree), /fileTab\.loading/)
 
+  const merged = api.buildMergedRows('a\nb\nc\n', {
+    hunks: [{ oldStart: 2, oldLines: 1, newStart: 2, newLines: 1, lines: ['-b', '+B'] }],
+  }, 100)
+  assert.deepEqual(merged.rows.map(row => row.type), ['same', 'change', 'same'])
+  assert.equal(merged.rows[1].left.text, 'b')
+  assert.equal(merged.rows[1].right.text, 'B')
+  assert.equal(merged.rows[2].left.no, 3)
+
+  const contextual = api.buildMergedRows('a\nb\nc\nD\ne\n', {
+    hunks: [{ oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: [' c', '-d', '+D'] }],
+  }, 100)
+  assert.deepEqual(contextual.rows.map(row => row.type), ['same', 'same', 'same', 'change', 'same'])
+  assert.equal(contextual.rows[3].right.text, 'D')
+
+  const fileRow = api.FileRow({
+    file: { path: 'E:\\work\\a.ts', display: 'a.ts', changed: true, index: 0, mark: 'M', added: 1, deleted: 1 },
+    sessionId: 's1',
+    turn: 1,
+    t,
+    showCounts: true,
+    review: {
+      fileActionsAvailable: true,
+      fileDecisions: [{ path: 'E:\\work\\a.ts', display: 'a.ts', decision: 'pending', revertible: true }],
+    },
+    onFileAction: () => {},
+    busy: false,
+  })
+  assert.match(textOf(fileRow), /review\.fileKeep/)
+  assert.match(textOf(fileRow), /review\.fileRevert/)
+
   // Diff: unified hunks keep their header and add/delete classes.
   const diffTree = api.DiffView({
     t,

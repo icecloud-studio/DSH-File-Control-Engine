@@ -41,7 +41,7 @@ export const DEFAULTS = Object.freeze({
     maxTurnBytes: 4 * 1024 * 1024,
     maxSessionBytes: 32 * 1024 * 1024,
   }),
-  ui: Object.freeze({ maxOpenDiffs: 3, maxFileBytes: 2 * 1024 * 1024 }),
+  ui: Object.freeze({ maxOpenDiffs: 3, maxFileBytes: 2 * 1024 * 1024, maxFileLines: 5000 }),
 })
 
 /**
@@ -139,6 +139,7 @@ export function normalizeConfig(raw, warn = () => {}) {
   const ui = {
     maxOpenDiffs: clampInt(uiRaw.maxOpenDiffs, 1, 20, DEFAULTS.ui.maxOpenDiffs),
     maxFileBytes: clampInt(uiRaw.maxFileBytes, 64 * 1024, 32 * 1024 * 1024, DEFAULTS.ui.maxFileBytes),
+    maxFileLines: clampInt(uiRaw.maxFileLines, 100, 100000, DEFAULTS.ui.maxFileLines),
   }
 
   return {

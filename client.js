@@ -65,6 +65,9 @@ window.__ModuleLoader__.load({
         'fileTab.oversized': 'File exceeds the preview limit ({size} bytes, limit {limit}).',
         'fileTab.content': 'File content',
         'fileTab.diff': 'Changes from this turn',
+        'fileTab.before': 'Before',
+        'fileTab.after': 'After (current)',
+        'fileTab.truncated': 'Preview truncated at {limit} lines; raise ui.maxFileLines to see more.',
         'fileTab.noDiff': 'No comparison is available for this file.',
         'panel.readTag': 'read',
         'panel.diffUnavailable': 'The comparison for this file is no longer available.',
@@ -91,6 +94,13 @@ window.__ModuleLoader__.load({
         'review.title': 'This turn review',
         'review.keep': 'Keep changes',
         'review.revert': 'Revert this turn',
+        'review.fileKeep': 'Keep file',
+        'review.fileRevert': 'Revert file',
+        'review.fileKept': 'Kept',
+        'review.fileReverted': 'Reverted',
+        'review.fileFailed': 'Failed',
+        'review.fileNotRevertible': 'No before-image; cannot revert this file',
+        'review.fileActionFailed': 'File action failed: {message}',
         'review.keepHint': 'Mark this turn as reviewed. Files are not touched.',
         'review.unavailable': 'Revert is unavailable: {reason}',
         'review.reason.no-finished-turn': 'this session has no finished turn.',
@@ -166,6 +176,7 @@ window.__ModuleLoader__.load({
         'settings.maxMemoryBytes': 'Before-image memory cap per session (bytes)',
         'settings.maxOpenDiffs': 'Diffs open at the same time',
         'settings.previewMaxFileBytes': 'Whole-file preview size cap (bytes)',
+        'settings.previewMaxFileLines': 'Whole-file preview line cap',
         'settings.selfDiff': 'Compute a diff from the before-image when the workspace did not record the file',
         'settings.maxSelfDiffLines': 'Self-computed diff line cap',
         'settings.history': 'Persisted history (restart playback)',
@@ -234,6 +245,9 @@ window.__ModuleLoader__.load({
         'fileTab.oversized': '文件超过预览上限（{size} 字节，上限 {limit}）。',
         'fileTab.content': '文件内容',
         'fileTab.diff': '本轮改动',
+        'fileTab.before': '修改前',
+        'fileTab.after': '修改后（当前）',
+        'fileTab.truncated': '预览已截断为 {limit} 行；可调高 ui.maxFileLines 查看更多。',
         'fileTab.noDiff': '该文件没有可用的差异对比。',
         'panel.readTag': '读取',
         'panel.diffUnavailable': '该文件的差异数据已不可用。',
@@ -260,6 +274,13 @@ window.__ModuleLoader__.load({
         'review.title': '本轮审查',
         'review.keep': '保留修改',
         'review.revert': '撤销本轮修改',
+        'review.fileKeep': '保留此文件',
+        'review.fileRevert': '撤销此文件',
+        'review.fileKept': '已保留',
+        'review.fileReverted': '已撤销',
+        'review.fileFailed': '处理失败',
+        'review.fileNotRevertible': '没有前像，无法撤销此文件',
+        'review.fileActionFailed': '文件操作失败：{message}',
         'review.keepHint': '仅标记为已审查，不改动任何文件。',
         'review.unavailable': '无法撤销：{reason}',
         'review.reason.no-finished-turn': '该会话还没有已结束的回合。',
@@ -335,6 +356,7 @@ window.__ModuleLoader__.load({
         'settings.maxMemoryBytes': '每会话前像内存上限（字节）',
         'settings.maxOpenDiffs': '同时展开的 diff 数量',
         'settings.previewMaxFileBytes': '整文件预览大小上限（字节）',
+        'settings.previewMaxFileLines': '整文件预览行数上限',
         'settings.selfDiff': '工作区未记录的文件用前像自行补算 diff',
         'settings.maxSelfDiffLines': '自行补算 diff 的行数上限',
         'settings.history': '落盘历史（重启后回放）',
@@ -504,10 +526,24 @@ window.__ModuleLoader__.load({
 .fce-btn:disabled { opacity:.45; cursor:default; }
 .fce-btn-primary { border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-brand-primary); }
 .fce-btn-danger { border-color:var(--dsw-alias-state-error-primary); color:var(--dsw-alias-state-error-primary); }
+.fce-btn-xs { font-size:11px; padding:1px 6px; }
+.fce-file-review { display:flex; gap:6px; align-items:center; padding:0 0 4px 24px; }
 .fce-scroll { flex:1; min-height:0; overflow:auto; padding:8px 12px 16px; }
 .fce-file-tab .fce-head { flex:none; }
 .fce-file-tab h3 { font-size:12px; font-weight:600; margin:12px 0 6px; color:var(--dsw-alias-label-primary); }
 .fce-file-content { margin:0; padding:8px 10px; border:1px solid var(--dsw-alias-border-l1); border-radius:6px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; line-height:1.55; white-space:pre; overflow:auto; max-height:42vh; }
+.fce-merge { border:1px solid var(--dsw-alias-border-l1); border-radius:6px; overflow:auto; max-height:60vh; background:var(--dsw-alias-bg-layer-1); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; line-height:1.55; }
+.fce-merge-head { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); position:sticky; top:0; z-index:1; background:var(--dsw-alias-bg-layer-2); border-bottom:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); font-weight:600; }
+.fce-merge-head span { padding:4px 10px; }
+.fce-merge-head span + span { border-left:1px solid var(--dsw-alias-border-l1); }
+.fce-merge-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); border-top:1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 45%, transparent); }
+.fce-merge-cell { display:flex; min-width:0; gap:6px; padding:1px 8px; color:var(--dsw-alias-label-primary); }
+.fce-merge-cell + .fce-merge-cell { border-left:1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 45%, transparent); }
+.fce-merge-no { flex:none; min-width:34px; text-align:right; color:var(--dsw-alias-label-secondary); user-select:none; }
+.fce-merge-prefix { flex:none; width:12px; color:var(--dsw-alias-label-secondary); user-select:none; }
+.fce-merge-text { min-width:0; white-space:pre; overflow-x:auto; }
+.fce-merge-del .fce-merge-cell.left, .fce-merge-change .fce-merge-cell.left { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
+.fce-merge-add .fce-merge-cell.right, .fce-merge-change .fce-merge-cell.right { background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent); }
 .fce-chips { display:flex; flex-wrap:wrap; gap:6px; padding:8px 12px 0; flex:none; }
 .fce-chip { font-size:11px; color:var(--dsw-alias-label-secondary); border:1px solid var(--dsw-alias-border-l1); border-radius:999px; padding:1px 8px; }
 .fce-chip-danger { color:var(--dsw-alias-state-error-primary); border-color:var(--dsw-alias-state-error-primary); }
@@ -657,7 +693,7 @@ window.__ModuleLoader__.load({
     }
 
     /** One merged file row with an optional inline comparison. */
-    function FileRow({ file, sessionId, turn, t, showCounts, running, expanded, onToggle, onOpenFile }) {
+    function FileRow({ file, sessionId, turn, t, showCounts, running, expanded, onToggle, onOpenFile, review, onFileAction, busy }) {
       const hasDiff = file.changed === true && Number.isSafeInteger(file.index)
       const diffUrl = hasDiff
         ? `api/file-control.diff?sessionId=${encode(sessionId)}&turn=${encode(turn)}&index=${encode(file.index)}`
@@ -692,7 +728,35 @@ window.__ModuleLoader__.load({
         file.read === true && file.changed === true ? h('span', { className: 'fce-tag' }, t('panel.readTag')) : null,
         file.selfDiff === true ? h('span', { className: 'fce-tag' }, t('panel.selfDiffTag')) : null,
         h('span', null, diffUrl !== undefined ? (open ? '▾' : '▸') : '')),
-        open ? h(DiffLoader, { url: diffUrl, t }) : null,
+        expanded ? h(DiffLoader, { url: diffUrl, t }) : null,
+        file.changed === true && review !== undefined && review !== null
+          ? (() => {
+            const state = Array.isArray(review.fileDecisions)
+              ? review.fileDecisions.find(item => item.path === file.path)
+              : undefined
+            if (state === undefined) return null
+            if (state.decision === 'kept' || state.decision === 'reverted' || state.decision === 'failed') {
+              const label = state.decision === 'kept' ? t('review.fileKept')
+                : state.decision === 'reverted' ? t('review.fileReverted') : t('review.fileFailed')
+              return h('div', { className: 'fce-file-review' }, h('span', { className: 'fce-tag' }, label))
+            }
+            if (review.fileActionsAvailable !== true) return null
+            return h('div', { className: 'fce-file-review' },
+              h('button', {
+                type: 'button',
+                className: 'fce-btn fce-btn-xs',
+                disabled: busy === true,
+                onClick: event => { event.stopPropagation(); onFileAction?.(file, 'keep') },
+              }, t('review.fileKeep')),
+              h('button', {
+                type: 'button',
+                className: 'fce-btn fce-btn-xs fce-btn-danger',
+                disabled: busy === true || state.revertible !== true,
+                title: state.revertible === true ? undefined : t('review.fileNotRevertible'),
+                onClick: event => { event.stopPropagation(); onFileAction?.(file, 'revert') },
+              }, t('review.fileRevert')))
+          })()
+          : null,
         file.blocked === true ? h('div', { className: 'fce-note fce-danger' }, t('panel.blockedNote')) : null)
     }
 
@@ -853,6 +917,8 @@ window.__ModuleLoader__.load({
       const configuredOpen = turnsState.status === 'ready' ? Number(turnsState.data?.policy?.ui?.maxOpenDiffs) : NaN
       const maxOpenDiffs = Number.isSafeInteger(configuredOpen) && configuredOpen > 0 ? configuredOpen : 3
       const [openPaths, setOpenPaths] = useState([])
+      const [fileActionBusy, setFileActionBusy] = useState(false)
+      const [fileActionError, setFileActionError] = useState(null)
       const togglePath = (path) => {
         setOpenPaths(previous => {
           if (previous.includes(path)) return previous.filter(item => item !== path)
@@ -901,6 +967,25 @@ window.__ModuleLoader__.load({
         setTurnNonce(value => value + 1)
       }
       const data = turnState.status === 'ready' ? turnState.data : null
+      const actOnFile = async (file, action) => {
+        if (data === null || fileActionBusy) return
+        setFileActionBusy(true)
+        setFileActionError(null)
+        try {
+          await postJson('api/file-control.review/file', {
+            sessionId,
+            turn: data.turn,
+            path: file.path,
+            action,
+          })
+          invalidateTurns(sessionId)
+          setTurnNonce(value => value + 1)
+        } catch (cause) {
+          setFileActionError(t('review.fileActionFailed', { message: messageOf(cause) }))
+        } finally {
+          setFileActionBusy(false)
+        }
+      }
       const files = Array.isArray(data?.files) ? data.files : []
       const changedFiles = files.filter(file => file.changed === true || file.blocked === true)
       const readFiles = files.filter(file => file.changed !== true && file.blocked !== true)
@@ -950,6 +1035,7 @@ window.__ModuleLoader__.load({
           : null,
         h('div', { className: 'fce-scroll' },
           running ? h('div', { className: 'fce-note' }, t('panel.runningNote')) : null,
+          fileActionError !== null ? h('div', { className: 'fce-note fce-danger' }, fileActionError) : null,
           turnsState.status === 'ready' && rounds.length === 0 ? h('div', { className: 'fce-empty' }, t('panel.noTurns')) : null,
           turnState.status === 'loading' ? h('div', { className: 'fce-empty' }, t('panel.loading')) : null,
           turnState.status === 'error'
@@ -976,6 +1062,9 @@ window.__ModuleLoader__.load({
                 expanded: openPaths.includes(file.path),
                 onToggle: togglePath,
                 onOpenFile: file => { if (Number.isSafeInteger(file.index)) openFileTab?.(data.turn, file.index) },
+                review: data.review,
+                onFileAction: actOnFile,
+                busy: fileActionBusy,
               })))
             : null,
           data !== null
@@ -991,6 +1080,9 @@ window.__ModuleLoader__.load({
                 expanded: openPaths.includes(file.path),
                 onToggle: togglePath,
                 onOpenFile: file => { if (Number.isSafeInteger(file.index)) openFileTab?.(data.turn, file.index) },
+                review: data.review,
+                onFileAction: actOnFile,
+                busy: fileActionBusy,
               })))
             : null,
           data !== null && Array.isArray(data.searches) && data.searches.length > 0
@@ -1104,11 +1196,101 @@ window.__ModuleLoader__.load({
       return h(SettingsPage, { t, pickDirectory })
     }
 
+    /** Split text into lines without the trailing sentinel. */
+    function splitTextLines(text) {
+      if (typeof text !== 'string' || text.length === 0) return []
+      const lines = text.replace(/\r\n/g, '\n').split('\n')
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+      return lines
+    }
+
+    /**
+     * Combine the current full file with the turn diff into aligned
+     * before/after rows. Unchanged gaps come from the current file; changed
+     * spans come from the unified hunks. This is the merged Beyond-Compare-like
+     * view used by the separate file tab.
+     */
+    function buildMergedRows(content, diff, maxLines) {
+      const current = splitTextLines(content)
+      const limit = Number.isSafeInteger(maxLines) && maxLines > 0 ? maxLines : 5000
+      const hunks = Array.isArray(diff?.hunks) ? [...diff.hunks].sort((a, b) => (a.newStart ?? a.oldStart ?? 0) - (b.newStart ?? b.oldStart ?? 0)) : []
+      const rows = []
+      let oldLine = 1
+      let newLine = 1
+      let hitLimit = false
+      const push = (left, right, type) => {
+        if (rows.length >= limit) {
+          hitLimit = true
+          return false
+        }
+        rows.push({ left, right, type })
+        return true
+      }
+      for (const hunk of hunks) {
+        if (hitLimit) break
+        const targetNew = Number.isSafeInteger(hunk.newStart) && hunk.newStart > 0 ? hunk.newStart : newLine
+        const targetOld = Number.isSafeInteger(hunk.oldStart) && hunk.oldStart > 0 ? hunk.oldStart : oldLine
+        while (newLine < targetNew) {
+          const text = current[newLine - 1] ?? ''
+          if (!push({ no: oldLine, text }, { no: newLine, text }, 'same')) break
+          oldLine += 1
+          newLine += 1
+        }
+        oldLine = targetOld
+        newLine = targetNew
+        let deletions = []
+        let additions = []
+        const flush = () => {
+          const count = Math.max(deletions.length, additions.length)
+          for (let index = 0; index < count; index += 1) {
+            const left = deletions[index]
+            const right = additions[index]
+            push(left, right, left !== undefined && right !== undefined ? 'change' : left !== undefined ? 'del' : 'add')
+          }
+          deletions = []
+          additions = []
+        }
+        for (const raw of Array.isArray(hunk.lines) ? hunk.lines : []) {
+          if (typeof raw !== 'string' || raw.length === 0) continue
+          const prefix = raw[0]
+          const text = raw.slice(1)
+          if (prefix === '-') {
+            deletions.push({ no: oldLine, text })
+            oldLine += 1
+          } else if (prefix === '+') {
+            additions.push({ no: newLine, text })
+            newLine += 1
+          } else {
+            flush()
+            push({ no: oldLine, text }, { no: newLine, text }, 'same')
+            oldLine += 1
+            newLine += 1
+          }
+        }
+        flush()
+      }
+      while (newLine <= current.length) {
+        const text = current[newLine - 1] ?? ''
+        if (!push({ no: oldLine, text }, { no: newLine, text }, 'same')) break
+        oldLine += 1
+        newLine += 1
+      }
+      return { rows, truncated: hitLimit }
+    }
+
+    /** One side of a merged file row. */
+    function MergeCell({ cell, side, prefix, t }) {
+      return h('div', { className: `fce-merge-cell ${side}` },
+        h('span', { className: 'fce-merge-no' }, cell?.no ?? ''),
+        h('span', { className: 'fce-merge-prefix' }, prefix ?? ''),
+        h('span', { className: 'fce-merge-text' }, cell?.text ?? ''))
+    }
+
     /* ------------------------------------------------------------------ */
     /* Full-file + diff tab                                                */
     /* ------------------------------------------------------------------ */
 
-    /** One file opened from a turn row: whole current content plus its diff. */
+    /** One file opened from a turn row: full file and changes in one view. */
     function FilePanel(props) {
       const { sessionId, t, useTabInfo } = props
       const info = useTabInfo()
@@ -1121,9 +1303,15 @@ window.__ModuleLoader__.load({
         : ''
       const diffUrl = valid
         ? `api/file-control.diff?sessionId=${encode(sessionId)}&turn=${encode(turn)}&index=${encode(index)}`
-        : undefined
+        : ''
       const state = useFetch(fileUrl, fileUrl)
+      const diffState = useFetch(diffUrl, diffUrl)
       const data = state.status === 'ready' ? state.data : null
+      const diff = diffState.status === 'ready' ? diffState.data : undefined
+      const merged = useMemo(
+        () => buildMergedRows(data?.content ?? '', diff, data?.lineLimit ?? 5000),
+        [data?.content, data?.lineLimit, diff],
+      )
       const header = data === null ? t('fileTab.title') : data.display
       return h('div', { className: 'fce-root fce-file-tab' },
         h(StyleTag),
@@ -1139,13 +1327,33 @@ window.__ModuleLoader__.load({
           data !== null && data.oversized === true
             ? h('div', { className: 'fce-note' }, t('fileTab.oversized', { size: String(data.size ?? '?'), limit: String(data.limit ?? '?') }))
             : null,
-          data !== null && typeof data.content === 'string'
-            ? h('div', null,
-              h('h3', null, t('fileTab.content')),
-              h('pre', { className: 'fce-file-content' }, data.content))
-            : null,
-          h('h3', null, t('fileTab.diff')),
-          diffUrl === undefined ? h('div', { className: 'fce-note' }, t('fileTab.noDiff')) : h(DiffLoader, { url: diffUrl, t })))
+          diffState.status === 'loading' ? h('div', { className: 'fce-note' }, t('fileTab.loading')) : null,
+          diffState.status === 'error' ? h('div', { className: 'fce-note fce-danger' }, t('fileTab.noDiff')) : null,
+          merged.rows.length > 0
+            ? h('div', { className: 'fce-merge' },
+              h('div', { className: 'fce-merge-head' },
+                h('span', null, t('fileTab.before')),
+                h('span', null, t('fileTab.after'))),
+              merged.rows.map((row, rowIndex) => h('div', {
+                key: rowIndex,
+                className: `fce-merge-row fce-merge-${row.type}`,
+              },
+              h(MergeCell, {
+                cell: row.left,
+                side: 'left',
+                prefix: row.type === 'same' ? ' ' : row.type === 'add' ? '' : '-',
+                t,
+              }),
+              h(MergeCell, {
+                cell: row.right,
+                side: 'right',
+                prefix: row.type === 'same' ? ' ' : row.type === 'del' ? '' : '+',
+                t,
+              }))),
+              merged.truncated
+                ? h('div', { className: 'fce-note' }, t('fileTab.truncated', { limit: String(data?.lineLimit ?? 5000) }))
+                : null)
+            : null))
     }
 
     /* ------------------------------------------------------------------ */
@@ -1380,6 +1588,8 @@ window.__ModuleLoader__.load({
           value => setNumber('ui', 'maxOpenDiffs', value)),
         numberRow(t('settings.previewMaxFileBytes'), draft.ui?.maxFileBytes ?? 2097152, 65536, 33554432,
           value => setNumber('ui', 'maxFileBytes', value)),
+        numberRow(t('settings.previewMaxFileLines'), draft.ui?.maxFileLines ?? 5000, 100, 100000,
+          value => setNumber('ui', 'maxFileLines', value)),
 
         h('h3', null, t('settings.history')),
         h('div', { className: 'fce-settings-row' },
@@ -1512,7 +1722,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'sessions', 'uiWorkspace'],
       apply,
       // Namespaced render surface for the plugin's own offline smoke tests.
-      __test: { PanelBody, FilePanel, DiffView, ReviewBar, TurnTailChip, SettingsPage, PluginRowSettings },
+      __test: { PanelBody, FilePanel, FileRow, buildMergedRows, DiffView, ReviewBar, TurnTailChip, SettingsPage, PluginRowSettings },
     }
 
     /** Register every contribution and the automatic-opening controller. */

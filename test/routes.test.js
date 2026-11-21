@@ -107,6 +107,12 @@ function makeHarness(options = {}) {
       }
     },
     keep: () => 'kept',
+    async fileAction() {
+      return { code: 'OK', status: 'partial', decision: 'reverted', results: [] }
+    },
+    async fileActionFromPayload() {
+      return { code: 'OK', status: 'partial', decision: 'reverted', results: [] }
+    },
     async revert() {
       return { code: 'OK', status: 'reverted', results: [{ path: join('b.ts'), display: 'b.ts', ok: true }] }
     },
@@ -139,6 +145,7 @@ test('route table contains every documented endpoint', () => {
     '/api/file-control.turns', '/api/file-control.turn', '/api/file-control.file',
     '/api/file-control.diff',
     '/api/file-control.config', '/api/file-control.review/preview',
+    '/api/file-control.review/file',
     '/api/file-control.review/keep', '/api/file-control.review/revert',
   ]) {
     assert.ok(routes.has(path), `missing ${path}`)
@@ -238,6 +245,13 @@ test('the turn catalog caches merged counts per record', async () => {
 
 test('review routes preview, keep and revert', async () => {
   const { routes } = makeHarness()
+  const perFile = await routes.get('/api/file-control.review/file').fetch(request('/api/file-control.review/file', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 's1', turn: 1, path: join('b.ts'), action: 'revert' }),
+  }))
+  assert.equal(perFile.status, 200)
+  assert.equal((await perFile.json()).status, 'partial')
   const preview = await routes.get('/api/file-control.review/preview').fetch(request('/api/file-control.review/preview', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

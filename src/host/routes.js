@@ -455,18 +455,30 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     const turn = integerParam(String(body?.turn ?? ''))
     if (turn === undefined) return failure('TURN_INVALID', 'turn must be a non-negative integer.', 400)
     let status
-    const record = ledger.turn(sessionId, turn)
-    if (record !== undefined) status = capture.keep(sessionId, turn)
+    let decisions
+    const session = liveSession(ctx, ledger, sessionId)
+    const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
+    if (record !== undefined) {
+      await awaitTurnEnd(record)
+      const { merged } = viewOf(ctx, ledger, sessionId, session, record)
+      status = capture.keep(sessionId, turn, merged.files)
+      const review = await capture.buildReview(sessionId, turn, merged.files)
+      decisions = review?.fileDecisions?.map(item => ({ path: item.path, status: item.decision }))
+    }
     const payload = await store.load(sessionId, turn)
     if (payload !== undefined) {
       const persistedStatus = capture.keepFromPayload(payload)
       if (persistedStatus !== undefined) {
-        await store.updateReviewStatus(sessionId, turn, persistedStatus)
+        await store.updateReviewStatus(sessionId, turn, persistedStatus, payload.review?.decisions)
         status = persistedStatus
+        decisions = payload.review?.decisions
       }
     }
     if (status === undefined) return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
-    return json({ status })
+    if (record !== undefined && decisions !== undefined) {
+      await store.updateReviewStatus(sessionId, turn, status, decisions)
+    }
+    return json({ status, decisions })
   }
 
   const handleRevert = async (request) => {
@@ -475,7 +487,8 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
     const turn = integerParam(String(body?.turn ?? ''))
     if (turn === undefined) return failure('TURN_INVALID', 'turn must be a non-negative integer.', 400)
-    const record = ledger.turn(sessionId, turn)
+    const session = liveSession(ctx, ledger, sessionId)
+    const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
     const payload = await store.load(sessionId, turn)
     let outcome
     if (record !== undefined && (record.captures.size > 0 || payload === undefined)) {
@@ -486,7 +499,14 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
       return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
     }
     if (outcome.code === 'OK' && payload !== undefined) {
-      await store.updateReviewStatus(sessionId, turn, outcome.status)
+      await store.updateReviewStatus(sessionId, turn, outcome.status, payload.review?.decisions)
+    }
+    if (outcome.code === 'OK' && record !== undefined) {
+      const { merged } = viewOf(ctx, ledger, sessionId, session, record)
+      const review = await capture.buildReview(sessionId, turn, merged.files)
+      const decisions = review?.fileDecisions?.map(item => ({ path: item.path, status: item.decision }))
+      if (record.review !== undefined) record.review.status = outcome.status
+      await store.updateReviewStatus(sessionId, turn, outcome.status, decisions)
     }
     if (outcome.code === 'REVERT_CONFLICT') {
       return failure('REVERT_CONFLICT', 'Some files changed after the turn ended; the revert was refused.', 409, { conflicts: outcome.conflicts })
@@ -497,6 +517,53 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     if (outcome.code === 'NOTHING_TO_REVERT') return failure('NOTHING_TO_REVERT', 'This turn has no revertible file.', 400)
     if (outcome.code !== 'OK') return failure(outcome.code, 'The turn is not available for a revert.', 404)
     return json({ status: outcome.status, results: outcome.results })
+  }
+
+  const handleFileAction = async (request) => {
+    const body = await bodyOf(request)
+    if (body === undefined) return failure('INVALID_JSON', 'The request body is not valid JSON.', 400)
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
+    const turn = integerParam(String(body?.turn ?? ''))
+    const path = typeof body?.path === 'string' ? body.path : ''
+    const action = body?.action
+    if (turn === undefined || path.length === 0) return failure('FILE_ACTION_INVALID', 'turn and path are required.', 400)
+    if (action !== 'keep' && action !== 'revert') return failure('FILE_ACTION_INVALID', 'action must be keep or revert.', 400)
+    const session = liveSession(ctx, ledger, sessionId)
+    const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
+    const payload = await store.load(sessionId, turn)
+    let outcome
+    let decisions
+    if (record !== undefined && (record.captures.size > 0 || payload === undefined)) {
+      await awaitTurnEnd(record)
+      const { merged } = viewOf(ctx, ledger, sessionId, session, record)
+      outcome = await capture.fileAction(sessionId, turn, path, action, merged.files)
+      if (outcome.code === 'OK') {
+        const review = await capture.buildReview(sessionId, turn, merged.files)
+        decisions = review?.fileDecisions?.map(item => ({ path: item.path, status: item.decision }))
+        await store.updateReviewStatus(sessionId, turn, outcome.status, decisions)
+      }
+    } else {
+      if (payload === undefined) return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
+      outcome = await capture.fileActionFromPayload(payload, path, action)
+      if (outcome.code === 'OK') {
+        decisions = payload.review?.decisions
+        await store.updateReviewStatus(sessionId, turn, outcome.status, decisions)
+      }
+    }
+    if (outcome.code === 'OK') {
+      return json({ status: outcome.status, decision: outcome.decision, decisions, results: outcome.results })
+    }
+    if (outcome.code === 'FILE_NOT_FOUND') return failure('FILE_NOT_FOUND', 'This file is not part of the turn.', 404)
+    if (outcome.code === 'ALREADY_DECIDED') return failure('ALREADY_DECIDED', `This file is already ${String(outcome.decision)}.`, 409)
+    if (outcome.code === 'NOT_REVERTIBLE') return failure('NOT_REVERTIBLE', `This file cannot be reverted (${String(outcome.reason)}).`, 409)
+    if (outcome.code === 'REVERT_CONFLICT') {
+      return failure('REVERT_CONFLICT', 'This file changed after the turn ended; the revert was refused.', 409, { conflicts: outcome.conflicts })
+    }
+    if (outcome.code === 'NOTHING_TO_REVERT') return failure('NOTHING_TO_REVERT', 'This file has nothing to revert.', 400)
+    if (outcome.code === 'REVIEW_UNAVAILABLE') {
+      return failure('REVIEW_UNAVAILABLE', `This turn cannot be reviewed (${String(outcome.reason)}).`, 409)
+    }
+    return failure(outcome.code ?? 'FILE_ACTION_FAILED', 'The file action could not be applied.', 400)
   }
 
   const handleFile = async (request) => {
@@ -527,7 +594,7 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     if (file === undefined || typeof file.path !== 'string') {
       return failure('FILE_NOT_FOUND', 'This turn has no file at that index.', 404)
     }
-    const base = { sessionId, turn, index, path: file.path, display: file.display, mark: file.mark }
+    const base = { sessionId, turn, index, path: file.path, display: file.display, mark: file.mark, lineLimit: state.config.ui.maxFileLines }
     try {
       const target = await ctx.fs.resolve(file.path, { cwd, signal: request.signal })
       const info = await ctx.fs.stat(target, request.signal)
@@ -540,8 +607,7 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
       if (typeof content !== 'string' || content.includes('\u0000')) {
         return json({ ...base, binary: true, size: info.size })
       }
-      return json({ ...base, size: info.size, content })
-    } catch (error) {
+      return json({ ...base, size: info.size, content })    } catch (error) {
       return failure('FILE_READ_FAILED', error instanceof Error ? error.message : String(error), 409)
     }
   }
@@ -553,6 +619,7 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     { path: '/api/file-control.diff', methods: ['GET'], requestBody: 'buffered', fetch: handleDiff },
     { path: '/api/file-control.config', methods: ['GET', 'POST'], requestBody: 'buffered', fetch: handleConfig },
     { path: '/api/file-control.review/preview', methods: ['POST'], requestBody: 'buffered', fetch: handlePreview },
+    { path: '/api/file-control.review/file', methods: ['POST'], requestBody: 'buffered', fetch: handleFileAction },
     { path: '/api/file-control.review/keep', methods: ['POST'], requestBody: 'buffered', fetch: handleKeep },
     { path: '/api/file-control.review/revert', methods: ['POST'], requestBody: 'buffered', fetch: handleRevert },
   ]

@@ -360,6 +360,13 @@ Every tool and subagent is denied access to this location. Do not retry through 
 - `/diff` 优先返回 `record.selfDiffs` 的条目；历史 payload 同时保存自算 diff，重启后仍可展开。
 - 不扫描工作区、不读没有前像的文件；shell/MCP 单独改动仍无 diff。
 
+### 7.8.3 按文件审批
+
+- 每个改动文件有 `review.decisions`（pathKey → `kept|reverted|failed`）；整体状态由待决定/全部保留/全部撤销/混合推导。
+- `POST /api/file-control.review/file` 只处理一个文件：keep 只写决策；revert 重新 stat、校验版本与保护路径，只应用该文件的 plan。
+- 面板 FileRow 显示「保留此文件 / 撤销此文件」；无前像的文件禁用撤销并给出原因。
+- 决策进入历史 payload，重启后按文件审批仍可用。
+
 ### 7.9 配置与保存（config.js / save.js）
 
 - `Config` 用 schemastery 描述（`protection`、`autoOpen`、`retentionTurns`、`review`、`history`、`ui`）；`apply` 内做值校验（枚举、范围、路径非空）。所有数值上限在设置页可改，`ui.maxFileBytes` 控制独立文件标签的整文件预览上限。
@@ -441,7 +448,7 @@ ctx.effect(() => {
 
 - 注册第二个 `sidebarRightTabs` 类型（kind `file-control-file`）及对应 `sidebar.right.pane.tab` body。
 - 双击带 diff 的文件行：`ctx.sidebarRight.openTab('file-control-file', { params: { turn, index } })`。
-- FilePanel 并行请求 `/api/file-control.file`（整文件当前内容）与 `/api/file-control.diff`；整文件受 `ui.maxFileBytes` 限制，删除/二进制/超限给出明确提示。
+- FilePanel 并行请求 `/api/file-control.file`（整文件当前内容）与 `/api/file-control.diff`；`buildMergedRows` 把未改动行、删除行、增加行合成为修改前/修改后左右对齐的整文件视图；整文件受 `ui.maxFileBytes`、行数受 `ui.maxFileLines` 限制。
 - 面板主体通过注册 `inject` 获得 `openFileTab`，不依赖模块级全局。
 
 ### 8.6 设置页
@@ -528,7 +535,7 @@ ctx.effect(() => {
 | `host-smoke.test.js` | `apply` 装配 + 假事件折叠 → `/turn` → 捕获 → `/preview` → `/revert` 全链路 |
 | `client-smoke.test.js` | 浏览器模块工厂、locale、页签/芯片/设置页注册与自动打开控制器装配 |
 
-当前结果：14 个文件、73 项全部通过。
+当前结果：16 个文件、76 项全部通过。
 
 ### 10.2 安装/联调
 
