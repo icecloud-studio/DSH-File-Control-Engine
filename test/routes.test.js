@@ -53,6 +53,11 @@ function makeHarness(options = {}) {
   let summaryCalls = 0
   const ctx = {
     sessions: { get: id => (session !== null && id === session.id ? session : undefined) },
+    fs: {
+      async resolve(path) { return { targetKey: path, displayPath: path } },
+      async stat() { return { type: 'file', size: 5, version: 'v1' } },
+      async readText() { return 'hello' },
+    },
     get: name => {
       if (name === 'workspaceChanges') return {
         ...workspaceChanges,
@@ -129,7 +134,8 @@ function request(url, options) {
 test('route table contains every documented endpoint', () => {
   const { routes } = makeHarness()
   for (const path of [
-    '/api/file-control.turns', '/api/file-control.turn', '/api/file-control.diff',
+    '/api/file-control.turns', '/api/file-control.turn', '/api/file-control.file',
+    '/api/file-control.diff',
     '/api/file-control.config', '/api/file-control.review/preview',
     '/api/file-control.review/keep', '/api/file-control.review/revert',
   ]) {
@@ -185,6 +191,16 @@ test('config route reads and persists a candidate', async () => {
   assert.equal(saved.config.autoOpen, 'off')
   assert.equal(edits.length, 1)
   assert.equal(state.config.autoOpen, 'off')
+})
+
+test('the file route serves a whole file for the separate tab', async () => {
+  const { routes } = makeHarness()
+  const response = await routes.get('/api/file-control.file').fetch(request('/api/file-control.file?sessionId=s1&turn=1&index=0'))
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.content, 'hello')
+  assert.equal(body.index, 0)
+  assert.equal(typeof body.display, 'string')
 })
 
 test('the turn catalog caches merged counts per record', async () => {

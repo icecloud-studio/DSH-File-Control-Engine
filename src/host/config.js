@@ -39,7 +39,7 @@ export const DEFAULTS = Object.freeze({
     maxTurnBytes: 4 * 1024 * 1024,
     maxSessionBytes: 32 * 1024 * 1024,
   }),
-  ui: Object.freeze({ maxOpenDiffs: 3 }),
+  ui: Object.freeze({ maxOpenDiffs: 3, maxFileBytes: 2 * 1024 * 1024 }),
 })
 
 /**
@@ -132,7 +132,10 @@ export function normalizeConfig(raw, warn = () => {}) {
     maxSessionBytes: clampInt(historyRaw.maxSessionBytes, 1024 * 1024, 512 * 1024 * 1024, DEFAULTS.history.maxSessionBytes),
   }
   const uiRaw = isRecord(source.ui) ? source.ui : {}
-  const ui = { maxOpenDiffs: clampInt(uiRaw.maxOpenDiffs, 1, 20, DEFAULTS.ui.maxOpenDiffs) }
+  const ui = {
+    maxOpenDiffs: clampInt(uiRaw.maxOpenDiffs, 1, 20, DEFAULTS.ui.maxOpenDiffs),
+    maxFileBytes: clampInt(uiRaw.maxFileBytes, 64 * 1024, 32 * 1024 * 1024, DEFAULTS.ui.maxFileBytes),
+  }
 
   return {
     protection: { mode, rules, shellMode },

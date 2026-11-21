@@ -479,9 +479,56 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     return json({ status: outcome.status, results: outcome.results })
   }
 
+  const handleFile = async (request) => {
+    const url = new URL(request.url, 'http://localhost')
+    const sessionId = url.searchParams.get('sessionId') ?? ''
+    const turn = integerParam(url.searchParams.get('turn') ?? '')
+    const index = integerParam(url.searchParams.get('index') ?? '')
+    if (turn === undefined || index === undefined) return failure('FILE_INDEX', 'turn and index must be non-negative integers.', 400)
+    const session = liveSession(ctx, ledger, sessionId)
+    const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
+    const persisted = await store.load(sessionId, turn)
+    let files
+    let cwd
+    if (record !== undefined) {
+      const summary = summaryOf(ctx, sessionId, record)
+      if (summary !== null || persisted === undefined) {
+        files = mergeTurn(record, summary, cwdOf(ledger, sessionId, session)).files
+        cwd = cwdOf(ledger, sessionId, session)
+      }
+    }
+    if (files === undefined && persisted !== undefined) {
+      files = persisted.files ?? []
+      cwd = persisted.cwd
+    }
+    if (files === undefined) return failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded.`, 404)
+    const file = files.find(item => item.index === index)
+    if (file === undefined || typeof file.path !== 'string') {
+      return failure('FILE_NOT_FOUND', 'This turn has no file at that index.', 404)
+    }
+    const base = { sessionId, turn, index, path: file.path, display: file.display, mark: file.mark }
+    try {
+      const target = await ctx.fs.resolve(file.path, { cwd, signal: request.signal })
+      const info = await ctx.fs.stat(target, request.signal)
+      if (info === undefined) return json({ ...base, missing: true })
+      if (info.type !== 'file') return json({ ...base, binary: true, size: info.size })
+      if (typeof info.size === 'number' && info.size > state.config.ui.maxFileBytes) {
+        return json({ ...base, oversized: true, size: info.size, limit: state.config.ui.maxFileBytes })
+      }
+      const content = await ctx.fs.readText(target, request.signal)
+      if (typeof content !== 'string' || content.includes('\u0000')) {
+        return json({ ...base, binary: true, size: info.size })
+      }
+      return json({ ...base, size: info.size, content })
+    } catch (error) {
+      return failure('FILE_READ_FAILED', error instanceof Error ? error.message : String(error), 409)
+    }
+  }
+
   const routes = [
     { path: '/api/file-control.turns', methods: ['GET'], requestBody: 'buffered', fetch: handleTurns },
     { path: '/api/file-control.turn', methods: ['GET'], requestBody: 'buffered', fetch: handleTurn },
+    { path: '/api/file-control.file', methods: ['GET'], requestBody: 'buffered', fetch: handleFile },
     { path: '/api/file-control.diff', methods: ['GET'], requestBody: 'buffered', fetch: handleDiff },
     { path: '/api/file-control.config', methods: ['GET', 'POST'], requestBody: 'buffered', fetch: handleConfig },
     { path: '/api/file-control.review/preview', methods: ['POST'], requestBody: 'buffered', fetch: handlePreview },

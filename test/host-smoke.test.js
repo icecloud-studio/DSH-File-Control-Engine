@@ -136,7 +136,7 @@ test('Host apply wires the guard, prompt, routes and command', () => {
   assert.equal(harness.promptSections.length, 1)
   assert.equal(harness.commands.length, 1)
   assert.equal(harness.commands[0].name, 'sentinel')
-  assert.equal(harness.routes.size, 7)
+  assert.equal(harness.routes.size, 8)
   assert.ok((harness.listeners.get('session/event') ?? []).length >= 1)
 })
 

@@ -5,7 +5,7 @@
 
 - 文档版本：1.3（2026-11-21，性能优化与落盘历史）
 - 当前阶段：**功能完成；最近一轮落盘/重启回放已实现，待一次真实重启后的界面审批确认**
-- 总体状态：Host 与 Client 代码、66 项测试、安装与历史落盘验证完成；已知限制已记录
+- 总体状态：Host 与 Client 代码、67 项测试、安装与历史落盘验证完成；已知限制已记录
 
 ---
 
@@ -110,7 +110,7 @@
 | [x] | 中英文案写入 | 客户端内联字典 en/zh 全覆盖 |
 | [ ] | 亮/暗主题、390 px 窄栏、空态/错误态检查 | 待页面确认 |
 | [ ] | 无 `slot entry crashed`、无未处理 console 错误 | 槽位 active 已证明注册成功；渲染错误需看页面 console |
-| [x] | 单元测试全部通过 | 12 个文件、66 项：capture-history 2、classify 9、client-smoke 4、config 6、history 2、host-smoke 3、json-fields 5、merge 6、revert 5、routes 8、rules 9、capture-memory 1 |
+| [x] | 单元测试全部通过 | 12 个文件、67 项：capture-history 2、classify 9、client-smoke 4、config 6、history 2、host-smoke 3、json-fields 5、merge 6、revert 5、routes 9、rules 9、capture-memory 1 |
 | [x] | 安装/重载/卸载回滚验证（部分） | 安装与启停均 applied；卸载回滚待最终按需执行 |
 | [ ] | UI/UX 子代理评审并修复实质问题 | 待面板可实际打开后进行 |
 | [x] | 视觉取证（`moli_fetch` 截图）或明确「渲染未验证」说明 | 无法携带 GUI 登录态，改用临时 DOM 探针取证：页签、面板文本、diff 类名、样式、计数与运行态均已读取（探针已卸载） |
@@ -133,9 +133,9 @@
   - `node test/json-fields.test.js` → 5 pass
   - `node test/merge.test.js` → 6 pass
   - `node test/revert.test.js` → 5 pass
-  - `node test/routes.test.js` → 8 pass
+  - `node test/routes.test.js` → 9 pass
   - `node test/rules.test.js` → 9 pass
-- 合计 **66 项通过，0 失败**。
+- 合计 **67 项通过，0 失败**。
 - `host-smoke` 覆盖完整 Host 装配：`apply` → guard/prompt/routes/command 注册 → 假事件折叠 → `/turn` 路由 → 前像捕获 → `/preview` → `/revert` 恢复文件内容。
 - `routes.test.js` 覆盖 7 条路由、错误码、配置保存与 review 响应脱敏（前像内容不返回浏览器）。
 - `client-smoke.test.js` 覆盖模块注册、Panel/Diff/Review/Settings 渲染分支，以及自动打开控制器在 `turn/end` 时调用 `openTab`。
@@ -167,6 +167,7 @@
 | 重启后审查/撤销 | `buildReviewFromPayload` / `revertFromPayload`；版本冲突拒绝 | `capture-history` 2 项测试；路由回退 |
 | 所有数值上限可配置 | 设置页新增 retention/内存/文件数/大小/磁盘/turns/展开数 | `config` 6 项测试覆盖默认与裁剪 |
 | rc.5 设置入口 | 顶层 `settings.section` + 插件行 `plugins.row.config` | occupant active；`plugins.row.config` inspect |
+| 独立文件与 diff 标签 | 第二个 sidebar tab + `/api/file-control.file`；双击文件行打开；`ui.maxFileBytes` 限制整文件 | `file-control-file` body occupant active；routes 9 项（含 file 路由）；client smoke 覆盖注册与 FilePanel 渲染 |
 
 ## DSH 0.2.2-rc.5 升级评估
 
@@ -225,4 +226,4 @@
 | 2026-11-20 | 实现完成：Host 15 个模块、客户端单文件、9 个测试文件共 50 项；安装并激活；补充验证记录与待确认项 |
 | 2026-11-20 | 规则热更新与守卫矩阵实测通过（read/grep/glob/write/pwsh/子代理/目录联接别名）；配置已恢复、测试产物已清理；测试增至 9 个文件 50 项 |
 | 2026-11-20 | 升级到 DSH 0.2.2-rc.5 后复验；新增 `plugins.row.config` 设置入口；修复轮次归属、计数不一致、灰名、运行中/重启 diff 提示；测试增至 53 项；README 改中文 |
-| 2026-11-21 | 性能优化：字段级提取、pathKey 预计算、`/turns` 计数缓存、前像仅留最近轮 + 内存上限、展开 diff 上限；新增最近一轮 diff/前像落盘与重启后回放/撤销；所有上限可在设置页修改；测试增至 66 项 |
+| 2026-11-21 | 性能优化：字段级提取、pathKey 预计算、`/turns` 计数缓存、前像仅留最近轮 + 内存上限、展开 diff 上限；新增最近一轮 diff/前像落盘与重启后回放/撤销；所有上限可在设置页修改；测试增至 67 项 |

@@ -94,6 +94,7 @@ DSH 的 Agent 在一次对话中可以自行读取、修改、删除工作区文
 7. 自动打开每回合只触发一次；用户切走或关闭后不会反复抢占；历史回合滚动/回看不触发。
 8. 运行中的回合：面板可手动打开并显示实时读取/工具足迹，但明确提示「本轮进行中」，diff 与改动摘要在回合结束后生成，不显示误导性的 `+0 -0`。
 9. 重启 DSH 后：`history.mode` 为 `diffs`/`full` 时从持久化历史回放文件清单与 diff；`full` 并保存前像时可继续撤销；`off` 或已淘汰的回合只回放账本足迹（diff 显示「无 diff」）。
+10. 双击带 diff 的文件行：在独立侧栏标签中打开当前完整文件，并在同页展示该轮 diff；整文件大小受 `ui.maxFileBytes` 限制，删除/二进制/超限显示说明。
 8. 面板关闭后重新打开，仍显示最近一回合；状态由 Host 数据重建。
 
 **验收标准**
@@ -172,7 +173,7 @@ DSH 的 Agent 在一次对话中可以自行读取、修改、删除工作区文
 **规则**
 
 1. 「设置 → 文件管控引擎」，以及 DSH rc.5 的「插件 → 本插件 → `file-control-engine` 行 → 配置」，提供同一份设置：保护规则表格（增删、备注）、`autoOpen`、`shellMode`、`protection.mode`、撤销开关、内存/前像上限、`history.mode` 与落盘上限、同时展开 diff 数。
-2. 所有数值上限均可配置并有范围校验：`retentionTurns`、`review.maxFiles/maxFileBytes/retainTurns/maxMemoryBytes`、`history.turns/maxFiles/maxFileBytes/maxDiffBytes/maxTurnBytes/maxSessionBytes`、`ui.maxOpenDiffs`。
+2. 所有数值上限均可配置并有范围校验：`retentionTurns`、`review.maxFiles/maxFileBytes/retainTurns/maxMemoryBytes`、`history.turns/maxFiles/maxFileBytes/maxDiffBytes/maxTurnBytes/maxSessionBytes`、`ui.maxOpenDiffs/maxFileBytes`。
 2. 目录选择使用 DSH 的目录选择能力；也可手动输入绝对路径。
 3. 保存经 profile 配置编辑器完成；失败（无编辑器、被更高层覆盖、校验失败）必须显示具体原因，不得假装成功。
 4. `/sentinel list | block <绝对路径> [--all] | unblock <绝对路径> | status` 提供命令行等价操作（仅用户可输入）。

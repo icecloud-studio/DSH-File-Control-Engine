@@ -199,6 +199,7 @@ type ReviewState = {
 | GET | `api/file-control.turns` | `sessionId` | `{ sessionId, latestTurn, turns:[{turn,ended,reads,writes,deletes,searches,shell,denied,changed,changedFiles,readFiles,blockedFiles,persisted?}], policy:{autoOpen,protection,review,history,ui,retentionTurns} }`；非 live 会话回退到持久化历史 |
 | GET | `api/file-control.turn` | `sessionId, turn` | `{ turn, ended, ...TurnRecord, changed:{seq,files,total,added,deleted}|null, files:FileRow[], review, truncated, degraded:[] }`；无 live summary 时用持久化 payload |
 | GET | `api/file-control.diff` | `sessionId, turn, index` | `WorkspaceFileDiff`；live 不可用时读持久化 diff；无数据 409 |
+| GET | `api/file-control.file` | `sessionId, turn, index` | `{turn,index,path,display,mark,size,content?,missing?,binary?,oversized?,limit?}`；用于独立「文件与 diff」标签；`ui.maxFileBytes` 限制整文件预览 |
 | GET | `api/file-control.config` | — | `{ config }` |
 | POST | `api/file-control.config` | `{ config }` | 校验 + `configEditor.edit`；无 editor 501，被覆盖 409，非法 400 |
 | POST | `api/file-control.review/preview` | `{ sessionId, turn }` | `{ files:[{path,display,action:'restore'|'delete',added,deleted}], conflicts, nonRevertible }`（不改文件） |
@@ -354,7 +355,7 @@ Every tool and subagent is denied access to this location. Do not retry through 
 
 ### 7.9 配置与保存（config.js / save.js）
 
-- `Config` 用 schemastery 描述（`protection`、`autoOpen`、`retentionTurns`、`review`、`history`、`ui`）；`apply` 内做值校验（枚举、范围、路径非空）。所有数值上限在设置页可改。
+- `Config` 用 schemastery 描述（`protection`、`autoOpen`、`retentionTurns`、`review`、`history`、`ui`）；`apply` 内做值校验（枚举、范围、路径非空）。所有数值上限在设置页可改，`ui.maxFileBytes` 控制独立文件标签的整文件预览上限。
 - 运行时读取兼容 volatile：`const policy = typeof config.protection?.get === 'function' ? config.protection.get() : config.protection`。
 - 保存：`ctx.configEditor.edit(ctx.fiber.entry, () => candidate)`；捕获异常并返回结构化错误（无 entry、被覆盖、校验失败）。
 - `/sentinel` 与设置页共用 `saveConfig(candidate)`。
@@ -428,6 +429,13 @@ ctx.effect(() => {
 ### 8.5 turnTail 芯片
 
 `conversation.chat.turnTail` 注册一行：`本轮 3 改 2 读 · 查看`，点击 `openTab`；数据来自 `/turns` 缓存（无缓存时懒加载一次）。仅在有活动时渲染，否则返回 `null`。
+
+### 8.5.1 文件与 diff 标签
+
+- 注册第二个 `sidebarRightTabs` 类型（kind `file-control-file`）及对应 `sidebar.right.pane.tab` body。
+- 双击带 diff 的文件行：`ctx.sidebarRight.openTab('file-control-file', { params: { turn, index } })`。
+- FilePanel 并行请求 `/api/file-control.file`（整文件当前内容）与 `/api/file-control.diff`；整文件受 `ui.maxFileBytes` 限制，删除/二进制/超限给出明确提示。
+- 面板主体通过注册 `inject` 获得 `openFileTab`，不依赖模块级全局。
 
 ### 8.6 设置页
 
@@ -513,7 +521,7 @@ ctx.effect(() => {
 | `host-smoke.test.js` | `apply` 装配 + 假事件折叠 → `/turn` → 捕获 → `/preview` → `/revert` 全链路 |
 | `client-smoke.test.js` | 浏览器模块工厂、locale、页签/芯片/设置页注册与自动打开控制器装配 |
 
-当前结果：12 个文件、66 项全部通过。
+当前结果：12 个文件、67 项全部通过。
 
 ### 10.2 安装/联调
 

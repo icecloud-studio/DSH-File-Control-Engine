@@ -9,7 +9,14 @@ import test from 'node:test'
  *     catch undefined props/paths in the main render branches.
  */
 
-const captured = { module: undefined, tab: undefined, slots: [], injectedKeys: [], locales: [] }
+const captured = {
+  module: undefined,
+  tab: undefined,
+  tabs: [],
+  slots: [],
+  injectedKeys: [],
+  locales: [],
+}
 
 const React = {
   createElement: (...args) => ({ args }),
@@ -96,7 +103,8 @@ function fakeContext() {
     },
     sidebarRightTabs: {
       register(definition) {
-        captured.tab = definition
+        captured.tabs.push(definition)
+        if (captured.tab === undefined) captured.tab = definition
         return () => {}
       },
     },
@@ -129,14 +137,19 @@ test('client module applies the expected registrations', () => {
   assert.notEqual(captured.module, undefined)
   captured.module.apply(fakeContext())
 
-  assert.equal(captured.tab.id, '@local/dsh-file-control-engine')
-  assert.equal(captured.tab.kind, 'file-control-engine')
-  assert.equal(captured.tab.guide.length, 1)
-  assert.equal(typeof captured.tab.title, 'function')
+  const mainTab = captured.tabs.find(tab => tab.kind === 'file-control-engine')
+  const fileTab = captured.tabs.find(tab => tab.kind === 'file-control-file')
+  assert.equal(mainTab.id, '@local/dsh-file-control-engine')
+  assert.equal(mainTab.kind, 'file-control-engine')
+  assert.equal(mainTab.guide.length, 1)
+  assert.equal(typeof mainTab.title, 'function')
+  assert.equal(fileTab.id, '@local/dsh-file-control-engine:file')
+  assert.equal(fileTab.kind, 'file-control-file')
 
+  const paneSlots = captured.slots.filter(entry => entry.options.name === 'sidebar.right.pane.tab').map(entry => entry.options)
+  assert.ok(paneSlots.some(entry => entry.key === '@local/dsh-file-control-engine'))
+  assert.ok(paneSlots.some(entry => entry.key === 'file-control-file'))
   const byName = new Map(captured.slots.map(entry => [entry.options.name, entry.options]))
-  assert.equal(byName.get('sidebar.right.pane.tab').key, '@local/dsh-file-control-engine')
-  assert.equal(byName.get('sidebar.right.pane.tab').locale, 'fileControl')
   assert.equal(byName.get('conversation.chat.turnTail').id, '@local/dsh-file-control-engine')
   assert.equal(byName.get('settings.section').id, 'file-control-engine')
   assert.equal(typeof byName.get('settings.section').label, 'function')
@@ -167,6 +180,14 @@ test('registered components render their main branches without throwing', () => 
   })
   assert.match(textOf(panelTree), /panel\.title/)
   assert.match(textOf(panelTree), /panel\.loading/)
+
+  const fileTree = api.FilePanel({
+    sessionId: 's1',
+    t,
+    useTabInfo: () => ({ tab: { navigation: { params: { turn: 1, index: 0 } } } }),
+  })
+  assert.match(textOf(fileTree), /fileTab\.title/)
+  assert.match(textOf(fileTree), /fileTab\.loading/)
 
   // Diff: unified hunks keep their header and add/delete classes.
   const diffTree = api.DiffView({

@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
 
     const PACKAGE = '@local/dsh-file-control-engine'
     const KIND = 'file-control-engine'
+    const FILE_KIND = 'file-control-file'
     const NS = 'fileControl'
     const { useCallback, useEffect, useMemo, useRef, useState } = React
 
@@ -54,6 +55,16 @@ window.__ModuleLoader__.load({
         'panel.noSummaryTag': 'no diff',
         'panel.noDiffHistory': 'No comparison is available for this turn (DSH keeps workspace comparisons in memory, so they are unavailable after a restart).',
         'panel.settingsHint': 'Protected paths and options live in Settings → File control engine, or under Plugins → this bundle → the file-control-engine row → Configure.',
+        'panel.openFileHint': 'Double-click a file with a diff to open the whole file and its diff in a separate sidebar tab.',
+        'fileTab.title': 'File & diff',
+        'fileTab.loading': 'Loading file…',
+        'fileTab.loadError': 'Could not load the file: {message}',
+        'fileTab.missing': 'This file no longer exists (it may have been deleted after the turn).',
+        'fileTab.binary': 'Binary file; no text preview.',
+        'fileTab.oversized': 'File exceeds the preview limit ({size} bytes, limit {limit}).',
+        'fileTab.content': 'File content',
+        'fileTab.diff': 'Changes from this turn',
+        'fileTab.noDiff': 'No comparison is available for this file.',
         'panel.readTag': 'read',
         'panel.diffUnavailable': 'The comparison for this file is no longer available.',
         'panel.diffBinary': 'Binary file: no text comparison.',
@@ -153,6 +164,7 @@ window.__ModuleLoader__.load({
         'settings.retainTurns': 'Turns whose before-images stay in memory',
         'settings.maxMemoryBytes': 'Before-image memory cap per session (bytes)',
         'settings.maxOpenDiffs': 'Diffs open at the same time',
+        'settings.previewMaxFileBytes': 'Whole-file preview size cap (bytes)',
         'settings.history': 'Persisted history (restart playback)',
         'settings.historyMode': 'History mode',
         'settings.historyOff': 'Off',
@@ -209,6 +221,16 @@ window.__ModuleLoader__.load({
         'panel.noSummaryTag': '无 diff',
         'panel.noDiffHistory': '本轮没有可用的差异数据（DSH 的工作区比较保存在内存中，重启后不可用）。',
         'panel.settingsHint': '受保护路径与选项在「设置 → 文件管控引擎」，或「插件 → 本插件 → file-control-engine 行 → 配置」中维护。',
+        'panel.openFileHint': '双击带 diff 的文件，在独立侧栏标签中打开完整文件并查看改动。',
+        'fileTab.title': '文件与 diff',
+        'fileTab.loading': '正在加载文件…',
+        'fileTab.loadError': '无法加载文件：{message}',
+        'fileTab.missing': '文件已不存在（可能在回合结束后被删除）。',
+        'fileTab.binary': '二进制文件，不显示文本预览。',
+        'fileTab.oversized': '文件超过预览上限（{size} 字节，上限 {limit}）。',
+        'fileTab.content': '文件内容',
+        'fileTab.diff': '本轮改动',
+        'fileTab.noDiff': '该文件没有可用的差异对比。',
         'panel.readTag': '读取',
         'panel.diffUnavailable': '该文件的差异数据已不可用。',
         'panel.diffBinary': '二进制文件，无法显示文本 diff。',
@@ -308,6 +330,7 @@ window.__ModuleLoader__.load({
         'settings.retainTurns': '内存中保留前像的回合数',
         'settings.maxMemoryBytes': '每会话前像内存上限（字节）',
         'settings.maxOpenDiffs': '同时展开的 diff 数量',
+        'settings.previewMaxFileBytes': '整文件预览大小上限（字节）',
         'settings.history': '落盘历史（重启后回放）',
         'settings.historyMode': '历史模式',
         'settings.historyOff': '关闭',
@@ -476,6 +499,9 @@ window.__ModuleLoader__.load({
 .fce-btn-primary { border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-brand-primary); }
 .fce-btn-danger { border-color:var(--dsw-alias-state-error-primary); color:var(--dsw-alias-state-error-primary); }
 .fce-scroll { flex:1; min-height:0; overflow:auto; padding:8px 12px 16px; }
+.fce-file-tab .fce-head { flex:none; }
+.fce-file-tab h3 { font-size:12px; font-weight:600; margin:12px 0 6px; color:var(--dsw-alias-label-primary); }
+.fce-file-content { margin:0; padding:8px 10px; border:1px solid var(--dsw-alias-border-l1); border-radius:6px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; line-height:1.55; white-space:pre; overflow:auto; max-height:42vh; }
 .fce-chips { display:flex; flex-wrap:wrap; gap:6px; padding:8px 12px 0; flex:none; }
 .fce-chip { font-size:11px; color:var(--dsw-alias-label-secondary); border:1px solid var(--dsw-alias-border-l1); border-radius:999px; padding:1px 8px; }
 .fce-chip-danger { color:var(--dsw-alias-state-error-primary); border-color:var(--dsw-alias-state-error-primary); }
@@ -625,7 +651,7 @@ window.__ModuleLoader__.load({
     }
 
     /** One merged file row with an optional inline comparison. */
-    function FileRow({ file, sessionId, turn, t, showCounts, running, expanded, onToggle }) {
+    function FileRow({ file, sessionId, turn, t, showCounts, running, expanded, onToggle, onOpenFile }) {
       const hasDiff = file.changed === true && Number.isSafeInteger(file.index)
       const diffUrl = hasDiff
         ? `api/file-control.diff?sessionId=${encode(sessionId)}&turn=${encode(turn)}&index=${encode(file.index)}`
@@ -636,7 +662,13 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: 'fce-file-head',
           'aria-expanded': open,
+          title: diffUrl !== undefined ? `${file.path}\n${t('panel.openFileHint')}` : file.path,
           onClick: () => { if (diffUrl !== undefined) onToggle?.(file.path) },
+          onDoubleClick: event => {
+            if (diffUrl === undefined) return
+            event.preventDefault()
+            onOpenFile?.(file)
+          },
         },
         h('span', { className: 'fce-mark', 'data-mark': file.mark }, file.mark),
         h('span', {
@@ -800,7 +832,7 @@ window.__ModuleLoader__.load({
 
     /** The right-Sidebar tab body for one session. */
     function PanelBody(props) {
-      const { sessionId, t, useTabInfo } = props
+      const { sessionId, t, useTabInfo, openFileTab } = props
       const info = useTabInfo()
       const navigation = info?.tab?.navigation
       const paramsTurn = navigation?.params?.turn
@@ -936,6 +968,7 @@ window.__ModuleLoader__.load({
                 running,
                 expanded: openPaths.includes(file.path),
                 onToggle: togglePath,
+                onOpenFile: file => { if (Number.isSafeInteger(file.index)) openFileTab?.(data.turn, file.index) },
               })))
             : null,
           data !== null
@@ -950,6 +983,7 @@ window.__ModuleLoader__.load({
                 running,
                 expanded: openPaths.includes(file.path),
                 onToggle: togglePath,
+                onOpenFile: file => { if (Number.isSafeInteger(file.index)) openFileTab?.(data.turn, file.index) },
               })))
             : null,
           data !== null && Array.isArray(data.searches) && data.searches.length > 0
@@ -1061,6 +1095,50 @@ window.__ModuleLoader__.load({
       const { view, t, pickDirectory } = props
       if (view === 'summary') return h('span', null, t('settings.summary'))
       return h(SettingsPage, { t, pickDirectory })
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Full-file + diff tab                                                */
+    /* ------------------------------------------------------------------ */
+
+    /** One file opened from a turn row: whole current content plus its diff. */
+    function FilePanel(props) {
+      const { sessionId, t, useTabInfo } = props
+      const info = useTabInfo()
+      const navigation = info?.tab?.navigation
+      const turn = Number(navigation?.params?.turn)
+      const index = Number(navigation?.params?.index)
+      const valid = Number.isSafeInteger(turn) && Number.isSafeInteger(index)
+      const fileUrl = valid
+        ? `api/file-control.file?sessionId=${encode(sessionId)}&turn=${encode(turn)}&index=${encode(index)}`
+        : ''
+      const diffUrl = valid
+        ? `api/file-control.diff?sessionId=${encode(sessionId)}&turn=${encode(turn)}&index=${encode(index)}`
+        : undefined
+      const state = useFetch(fileUrl, fileUrl)
+      const data = state.status === 'ready' ? state.data : null
+      const header = data === null ? t('fileTab.title') : data.display
+      return h('div', { className: 'fce-root fce-file-tab' },
+        h(StyleTag),
+        h('div', { className: 'fce-head' },
+          h('span', { className: 'fce-title', title: data?.path ?? header }, header),
+          data?.mark !== undefined ? h('span', { className: 'fce-mark', 'data-mark': data.mark }, data.mark) : null),
+        h('div', { className: 'fce-scroll' },
+          valid ? null : h('div', { className: 'fce-note fce-danger' }, t('fileTab.loadError', { message: 'invalid turn/index' })),
+          state.status === 'loading' ? h('div', { className: 'fce-note' }, t('fileTab.loading')) : null,
+          state.status === 'error' ? h('div', { className: 'fce-note fce-danger' }, t('fileTab.loadError', { message: messageOf(state.error) })) : null,
+          data !== null && data.missing === true ? h('div', { className: 'fce-note' }, t('fileTab.missing')) : null,
+          data !== null && data.binary === true ? h('div', { className: 'fce-note' }, t('fileTab.binary')) : null,
+          data !== null && data.oversized === true
+            ? h('div', { className: 'fce-note' }, t('fileTab.oversized', { size: String(data.size ?? '?'), limit: String(data.limit ?? '?') }))
+            : null,
+          data !== null && typeof data.content === 'string'
+            ? h('div', null,
+              h('h3', null, t('fileTab.content')),
+              h('pre', { className: 'fce-file-content' }, data.content))
+            : null,
+          h('h3', null, t('fileTab.diff')),
+          diffUrl === undefined ? h('div', { className: 'fce-note' }, t('fileTab.noDiff')) : h(DiffLoader, { url: diffUrl, t })))
     }
 
     /* ------------------------------------------------------------------ */
@@ -1281,6 +1359,8 @@ window.__ModuleLoader__.load({
           value => setNumber('review', 'maxMemoryBytes', value)),
         numberRow(t('settings.maxOpenDiffs'), draft.ui?.maxOpenDiffs ?? 3, 1, 20,
           value => setNumber('ui', 'maxOpenDiffs', value)),
+        numberRow(t('settings.previewMaxFileBytes'), draft.ui?.maxFileBytes ?? 2097152, 65536, 33554432,
+          value => setNumber('ui', 'maxFileBytes', value)),
 
         h('h3', null, t('settings.history')),
         h('div', { className: 'fce-settings-row' },
@@ -1413,7 +1493,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'sessions', 'uiWorkspace'],
       apply,
       // Namespaced render surface for the plugin's own offline smoke tests.
-      __test: { PanelBody, DiffView, ReviewBar, TurnTailChip, SettingsPage, PluginRowSettings },
+      __test: { PanelBody, FilePanel, DiffView, ReviewBar, TurnTailChip, SettingsPage, PluginRowSettings },
     }
 
     /** Register every contribution and the automatic-opening controller. */
@@ -1432,11 +1512,28 @@ window.__ModuleLoader__.load({
             description: () => t('guide.description'),
           }],
         }), 'file-control-engine: tab type')
+        ctx.effect(() => ctx.sidebarRightTabs.register({
+          id: `${PACKAGE}:file`,
+          kind: FILE_KIND,
+          priority: 'extension',
+          title: () => t('fileTab.title'),
+          guide: [],
+        }), 'file-control-engine: file tab type')
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab',
           key: PACKAGE,
           locale: NS,
+          inject: () => ({
+            openFileTab: (turn, index) => {
+              ctx.sidebarRight.openTab(FILE_KIND, { params: { turn, index } })
+            },
+          }),
         }, PanelBody)), 'file-control-engine: tab body')
+        ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab',
+          key: FILE_KIND,
+          locale: NS,
+        }, FilePanel)), 'file-control-engine: file tab body')
         ctx.effect(() => ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
           name: 'conversation.chat.turnTail',
           id: PACKAGE,
