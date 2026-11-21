@@ -170,7 +170,7 @@
 | 重启后审查/撤销 | `buildReviewFromPayload` / `revertFromPayload`；版本冲突拒绝 | `capture-history` 2 项测试；路由回退 |
 | 所有数值上限可配置 | 设置页新增 retention/内存/文件数/大小/磁盘/turns/展开数 | `config` 6 项测试覆盖默认与裁剪 |
 | rc.5 设置入口 | 顶层 `settings.section` + 插件行 `plugins.row.config` | occupant active；`plugins.row.config` inspect |
-| 独立文件与 diff 标签 | 第二个 sidebar tab + `/api/file-control.file`；双击文件行打开；单栏完整文件 + 内联增删行，不显示左侧原文件栏/额外文本框；`ui.maxFileBytes/maxFileLines` 限制 | `file-control-file` body occupant active；routes 10 项（含 file 路由）；client smoke 覆盖注册、FilePanel、buildMergedRows/inlineMergedRows |
+| 独立文件与 diff 标签 | 第二个 sidebar tab + `/api/file-control.file`；双击文件行打开；单栏完整文件直接铺在侧栏背景，内联增删行，无左侧栏/代码框，长行自动换行；`ui.maxFileBytes/maxFileLines` 限制 | `file-control-file` body occupant active；routes 10 项（含 file 路由）；client smoke 覆盖注册、FilePanel、buildMergedRows/inlineMergedRows |
 | 按文件审批 | 每文件 decision + `/api/file-control.review/file`；keep 只记决策，revert 单文件版本校验/写入；整体状态推导并持久化 | `capture-perfile` 3 项、routes 文件审批 200、client smoke 按钮渲染 |
 | 工作区未记录文件的自算 diff | `textdiff.js` + capture turn-end；只对有前像且不在 summary 的文本文件读取 after 并补算，索引接在 summary 之后 | `capture-selfdiff`、`textdiff` 4 项、routes self-diff 测试；界面标「自算」 |
 
@@ -237,3 +237,4 @@
 | 2026-11-21 | 修复 file tab body key；新增工作区未记录文件的自算 diff（前像 + after 文本，标「自算」）、`review.selfDiff/maxSelfDiffLines` 设置；测试增至 76 项 |
 | 2026-11-21 | 文件侧栏改为「修改前/后」整文件合并视图；新增按文件保留/撤销、决策持久化；`ui.maxFileLines`；测试增至 76 项 |
 | 2026-11-21 | 文件侧栏改为单栏合并视图（只保留当前文件 + 内联增删行），移除左侧原文件栏与独立文件内容框 |
+| 2026-11-21 | 单栏内容直接铺在侧栏背景，移除代码框；长行自动换行铺满窗口 |

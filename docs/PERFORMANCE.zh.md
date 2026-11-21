@@ -12,7 +12,7 @@
 | 前像只留最近 N 轮 | 默认 1 轮；最坏内存从 30 轮 × 25 MiB 降到约 25–32 MiB/会话 |
 | 内存上限 | `review.maxMemoryBytes`，超限的捕获标为 `skip-memory` |
 | 展开 diff 数量上限 | `ui.maxOpenDiffs`，默认 3；超出自动收起最早展开项 |
-| 独立文件标签 | 双击才读一个文件；`ui.maxFileBytes` 默认 2 MiB，超限只提示不读；单栏合并视图最多 `ui.maxFileLines`（默认 5000）行；关闭标签即释放 |
+| 独立文件标签 | 双击才读一个文件；`ui.maxFileBytes` 默认 2 MiB，超限只提示不读；单栏合并视图直接铺在侧栏背景，最多 `ui.maxFileLines`（默认 5000）行；关闭标签即释放 |
 | 按文件审批 | 每次点击只 stat/校验一个文件；keep 不写盘，revert 单文件写入/删除，约 1–10 ms；无后台任务 |
 | 自算 diff | 只处理「有前像 + summary 未记录」的文件；回合结束读一次 after，O(n) 前缀/后缀 diff；默认最多 4000 行/文件，无全工作区扫描 |
 | 工作区指纹 | **未实现**：全工作区 MD5 每轮会走遍并读取所有文件（含 .git/node_modules），成本不可控；且 shell-only 无前像仍不可回滚 |

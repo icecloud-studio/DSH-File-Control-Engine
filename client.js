@@ -530,15 +530,12 @@ window.__ModuleLoader__.load({
 .fce-file-review { display:flex; gap:6px; align-items:center; padding:0 0 4px 24px; }
 .fce-scroll { flex:1; min-height:0; overflow:auto; padding:8px 12px 16px; }
 .fce-file-tab .fce-head { flex:none; }
-.fce-file-tab h3 { font-size:12px; font-weight:600; margin:12px 0 6px; color:var(--dsw-alias-label-primary); }
-.fce-file-content { margin:0; padding:8px 10px; border:1px solid var(--dsw-alias-border-l1); border-radius:6px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; line-height:1.55; white-space:pre; overflow:auto; max-height:42vh; }
-.fce-inline { border:1px solid var(--dsw-alias-border-l1); border-radius:6px; overflow:auto; max-height:60vh; background:var(--dsw-alias-bg-layer-1); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11px; line-height:1.55; }
-.fce-inline-head { position:sticky; top:0; z-index:1; padding:4px 10px; background:var(--dsw-alias-bg-layer-2); border-bottom:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); font-weight:600; }
-.fce-inline-row { display:flex; gap:6px; padding:1px 8px; border-top:1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 45%, transparent); color:var(--dsw-alias-label-primary); }
-.fce-inline-row:first-of-type { border-top:0; }
+.fce-file-tab .fce-scroll { padding:0 0 16px; }
+.fce-file-tab .fce-note { padding:4px 12px; }
+.fce-inline-row { display:flex; gap:6px; padding:0 10px; color:var(--dsw-alias-label-primary); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:12px; line-height:1.55; }
 .fce-inline-no { flex:none; min-width:38px; text-align:right; color:var(--dsw-alias-label-secondary); user-select:none; }
 .fce-inline-prefix { flex:none; width:12px; color:var(--dsw-alias-label-secondary); user-select:none; }
-.fce-inline-text { min-width:0; white-space:pre; overflow-x:auto; }
+.fce-inline-text { flex:1; min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .fce-inline-del { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
 .fce-inline-add { background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent); }
 .fce-chips { display:flex; flex-wrap:wrap; gap:6px; padding:8px 12px 0; flex:none; }
@@ -1339,8 +1336,7 @@ window.__ModuleLoader__.load({
           diffState.status === 'loading' ? h('div', { className: 'fce-note' }, t('fileTab.loading')) : null,
           diffState.status === 'error' ? h('div', { className: 'fce-note fce-danger' }, t('fileTab.noDiff')) : null,
           lines.length > 0
-            ? h('div', { className: 'fce-inline' },
-              h('div', { className: 'fce-inline-head' }, t('fileTab.after')),
+            ? h(React.Fragment, null,
               lines.map((line, lineIndex) => h('div', {
                 key: lineIndex,
                 className: `fce-inline-row fce-inline-${line.type}`,
