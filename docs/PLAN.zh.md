@@ -166,8 +166,9 @@ type CaptureEntry = {
   path: string
   before: string | null        // null = 回合前不存在
   beforeVersion?: string
-  kind: 'text' | 'skip-binary' | 'skip-large' | 'failed'
+  kind: 'text' | 'skip-binary' | 'skip-large' | 'skip-limit' | 'skip-memory' | 'skip-failed' | 'skip-directory'
   afterVersion?: string
+  afterExists?: boolean
 }
 
 type ReviewState = {
@@ -183,6 +184,8 @@ type ReviewState = {
 - 每会话保留 `retentionTurns`（默认 30，上限 200）个回合；超出丢最旧。
 - 每回合 `reads+writes+deletes ≤ 500`、`shell ≤ 100`、`denied ≤ 100`、`others ≤ 100`；超限置 `truncated`。
 - 捕获：每回合最多 `review.maxFiles`（默认 50），单文件 `review.maxFileBytes`（默认 512 KiB），仅 UTF-8 文本；超限记录 `skip-*` 原因。
+- 前像只保留最近 `review.retainTurns`（默认 1）轮；每会话前像总内存受 `review.maxMemoryBytes`（默认 32 MiB）约束，超限记录 `skip-memory`。
+- 已完成回合最近 `history.turns`（默认 1）轮落盘；单轮/单会话受 `history.maxTurnBytes` / `maxSessionBytes` 约束，diff 先于前像被裁剪。
 - 会话销毁（`session/disposed`）时释放账本与捕获。
 
 ---
@@ -193,9 +196,9 @@ type ReviewState = {
 
 | 方法 | 路径 | 参数 | 响应 |
 |---|---|---|---|
-| GET | `api/file-control.turns` | `sessionId` | `{ sessionId, latestTurn, turns:[{turn,ended,reads,writes,deletes,searches,shell,denied,changed,reverted}], policy:{autoOpen,protection:{mode,shellMode,rules},review:{revertEnabled}} }` |
-| GET | `api/file-control.turn` | `sessionId, turn` | `{ turn, ended, ...TurnRecord, changed:{seq,files,total,added,deleted}|null, files:FileRow[], review, truncated, degraded:[] }` |
-| GET | `api/file-control.diff` | `sessionId, turn, index` | `WorkspaceFileDiff`；无数据 409 `FILE_CONTROL_DIFF_UNAVAILABLE` |
+| GET | `api/file-control.turns` | `sessionId` | `{ sessionId, latestTurn, turns:[{turn,ended,reads,writes,deletes,searches,shell,denied,changed,changedFiles,readFiles,blockedFiles,persisted?}], policy:{autoOpen,protection,review,history,ui,retentionTurns} }`；非 live 会话回退到持久化历史 |
+| GET | `api/file-control.turn` | `sessionId, turn` | `{ turn, ended, ...TurnRecord, changed:{seq,files,total,added,deleted}|null, files:FileRow[], review, truncated, degraded:[] }`；无 live summary 时用持久化 payload |
+| GET | `api/file-control.diff` | `sessionId, turn, index` | `WorkspaceFileDiff`；live 不可用时读持久化 diff；无数据 409 |
 | GET | `api/file-control.config` | — | `{ config }` |
 | POST | `api/file-control.config` | `{ config }` | 校验 + `configEditor.edit`；无 editor 501，被覆盖 409，非法 400 |
 | POST | `api/file-control.review/preview` | `{ sessionId, turn }` | `{ files:[{path,display,action:'restore'|'delete',added,deleted}], conflicts, nonRevertible }`（不改文件） |
@@ -338,11 +341,20 @@ Every tool and subagent is denied access to this location. Do not retry through 
   - `before === null`：`deleteFile(target, { version: currentVersion })`；
   - 记录结果；成功后 `ReviewState.status='reverted'`；部分失败 `partial` 并保留可重试项。
 - `keep`：`status='kept'`，不改文件。
-- 捕获文本只存内存；会话销毁或插件卸载释放。
+- 捕获文本在内存中保存；会话销毁或插件卸载释放。最近 `review.retainTurns` 轮的前像在 `turn/end` 冻结后仍保留，供即时审查；更早的前像释放。`history.mode='full'` 时最近轮的 captures 另落盘（见 7.8.1）。
+- `turn/end` 后异步把该轮 payload（files/counts/diffs/review captures）写入 `$DSH_HOME/state/file-control-engine/history/<session>/turn-<n>.json`；默认只保留 1 轮，受 `history.*` 上限裁剪。重启后 `preview`/`revert` 用持久化 captures，并重新校验当前版本。
+
+### 7.8.1 落盘历史（history.js）
+
+- 每轮一个 JSON 文件，原子写入；`history.mode` = `off` / `diffs` / `full`。
+- `full` 才保存前像（可重启后撤销）；`diffs` 只保存 summary/files/读取活动与 diff。
+- `turn/end` 时等待 capture 的 `frozen` promise，确保 `afterVersion`/`afterExists` 已写入。
+- 读取：live 但 summary 不可用、或会话非 live 时，`/turns`、`/turn`、`/diff` 回退到持久化 payload；`preview`/`keep`/`revert` 优先 live captures，否则用持久化 captures。
+- 裁剪：单文件 `maxFileBytes`、单 diff `maxDiffBytes`、单轮 `maxTurnBytes`、每会话 `maxSessionBytes`、保留轮数 `turns`；先丢 diff，再裁前像，超会话上限则不写。
 
 ### 7.9 配置与保存（config.js / save.js）
 
-- `Config` 用 schemastery 描述（`protection`、`autoOpen`、`retentionTurns`、`review`）；`apply` 内做值校验（枚举、范围、路径非空）。
+- `Config` 用 schemastery 描述（`protection`、`autoOpen`、`retentionTurns`、`review`、`history`、`ui`）；`apply` 内做值校验（枚举、范围、路径非空）。所有数值上限在设置页可改。
 - 运行时读取兼容 volatile：`const policy = typeof config.protection?.get === 'function' ? config.protection.get() : config.protection`。
 - 保存：`ctx.configEditor.edit(ctx.fiber.entry, () => candidate)`；捕获异常并返回结构化错误（无 entry、被覆盖、校验失败）。
 - `/sentinel` 与设置页共用 `saveConfig(candidate)`。
@@ -501,7 +513,7 @@ ctx.effect(() => {
 | `host-smoke.test.js` | `apply` 装配 + 假事件折叠 → `/turn` → 捕获 → `/preview` → `/revert` 全链路 |
 | `client-smoke.test.js` | 浏览器模块工厂、locale、页签/芯片/设置页注册与自动打开控制器装配 |
 
-当前结果：9 个文件、53 项全部通过。
+当前结果：12 个文件、66 项全部通过。
 
 ### 10.2 安装/联调
 

@@ -29,11 +29,11 @@ function makeRecord() {
 }
 
 /** Build a fake Host context, ledger, capture controller, and route table. */
-function makeHarness() {
+function makeHarness(options = {}) {
   const state = { config: normalizeConfig({}), compiledRules: compileRules([]) }
   const record = makeRecord()
   const routes = new Map()
-  const session = { id: 's1', header: { cwd: root }, seq: 20, snapshotEvents: () => [] }
+  const session = Object.hasOwn(options, 'session') ? options.session : { id: 's1', header: { cwd: root }, seq: 20, snapshotEvents: () => [] }
   const summary = {
     turn: 1,
     cwd: root,
@@ -50,10 +50,14 @@ function makeHarness() {
     diff: async () => ({ kind: 'text', path: 'b.ts', display: 'b.ts', before: true, after: true, coarse: false, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }] }),
   }
   const edits = []
+  let summaryCalls = 0
   const ctx = {
-    sessions: { get: id => (id === 's1' ? session : undefined) },
+    sessions: { get: id => (session !== null && id === session.id ? session : undefined) },
     get: name => {
-      if (name === 'workspaceChanges') return workspaceChanges
+      if (name === 'workspaceChanges') return {
+        ...workspaceChanges,
+        summary: (...args) => { summaryCalls += 1; return workspaceChanges.summary(...args) },
+      }
       if (name === 'configEditor') return { edit: async (entry, change) => { edits.push({ entry, change: change({}) }) } }
       return undefined
     },
@@ -80,6 +84,21 @@ function makeHarness() {
         skipped: [],
       }
     },
+    async buildReviewFromPayload() {
+      return {
+        status: 'pending',
+        available: true,
+        reason: undefined,
+        isLatest: true,
+        running: false,
+        capturedCount: 1,
+        plan: [{ path: join('a.ts'), display: 'a.ts', action: 'restore' }],
+        conflicts: [],
+        nonRevertible: [],
+        skipped: [],
+        fromHistory: true,
+      }
+    },
     keep: () => 'kept',
     async revert() {
       return { code: 'OK', status: 'reverted', results: [{ path: join('b.ts'), display: 'b.ts', ok: true }] }
@@ -99,8 +118,8 @@ function makeHarness() {
       return typeof dispose === 'function' ? dispose : () => {}
     },
   }
-  registerRoutes(connectionCtx, { ctx, entry: { id: 'include:file-control-engine' } }, state, ledger, capture)
-  return { routes, state, record, edits }
+  registerRoutes(connectionCtx, { ctx, entry: { id: 'include:file-control-engine' } }, state, ledger, capture, options.history)
+  return { routes, state, record, edits, summaryCalls: () => summaryCalls }
 }
 
 function request(url, options) {
@@ -168,6 +187,16 @@ test('config route reads and persists a candidate', async () => {
   assert.equal(state.config.autoOpen, 'off')
 })
 
+test('the turn catalog caches merged counts per record', async () => {
+  const { routes, summaryCalls } = makeHarness()
+  const first = await routes.get('/api/file-control.turns').fetch(request('/api/file-control.turns?sessionId=s1'))
+  assert.equal(first.status, 200)
+  const second = await routes.get('/api/file-control.turns').fetch(request('/api/file-control.turns?sessionId=s1'))
+  assert.equal(second.status, 200)
+  // One summary read for the first merge; the second request reuses the cache.
+  assert.equal(summaryCalls(), 1)
+})
+
 test('review routes preview, keep and revert', async () => {
   const { routes } = makeHarness()
   const preview = await routes.get('/api/file-control.review/preview').fetch(request('/api/file-control.review/preview', {
@@ -195,6 +224,44 @@ test('review routes preview, keep and revert', async () => {
   }))
   assert.equal(revert.status, 200)
   assert.equal((await revert.json()).status, 'reverted')
+})
+
+test('a non-live session falls back to persisted turns and diffs', async () => {
+  const payload = {
+    version: 1,
+    sessionId: 'cold',
+    turn: 1,
+    ended: true,
+    startedAt: 1,
+    cwd: root,
+    summary: { total: 1, added: 2, deleted: 1, files: [{ path: 'a.ts', display: 'a.ts', added: 2, deleted: 1 }] },
+    files: [{ path: join('a.ts'), display: 'a.ts', mark: 'M', ops: ['write'], read: false, changed: true, blocked: false, failed: false, added: 2, deleted: 1, index: 0 }],
+    counts: { changed: 1, read: 0, blocked: 0 },
+    reads: [], writes: [], deletes: [], searches: [], shell: [], others: [], denied: [],
+    review: { status: 'pending', captures: [{ path: join('a.ts'), display: 'a.ts', kind: 'text', before: 'OLD' }] },
+    diffs: { 0: { kind: 'text', display: 'a.ts', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }] } },
+    degraded: [],
+  }
+  const history = {
+    list: async sessionId => (sessionId === 'cold' ? [payload] : []),
+    load: async (sessionId, turn) => (sessionId === 'cold' && turn === 1 ? payload : undefined),
+    updateReviewStatus: async () => {},
+  }
+  const { routes } = makeHarness({ session: null, history })
+  const turnsResponse = await routes.get('/api/file-control.turns').fetch(request('/api/file-control.turns?sessionId=cold'))
+  assert.equal(turnsResponse.status, 200)
+  const turns = await turnsResponse.json()
+  assert.equal(turns.historical, true)
+  assert.equal(turns.turns[0].changedFiles, 1)
+  const turnResponse = await routes.get('/api/file-control.turn').fetch(request('/api/file-control.turn?sessionId=cold&turn=1'))
+  assert.equal(turnResponse.status, 200)
+  const turn = await turnResponse.json()
+  assert.equal(turn.persisted, true)
+  assert.equal(turn.files[0].display, 'a.ts')
+  assert.equal(turn.review.plan[0].display, 'a.ts')
+  const diffResponse = await routes.get('/api/file-control.diff').fetch(request('/api/file-control.diff?sessionId=cold&turn=1&index=0'))
+  assert.equal(diffResponse.status, 200)
+  assert.deepEqual((await diffResponse.json()).hunks[0].lines, ['-old', '+new'])
 })
 
 test('unknown sessions and turns answer structured 404s', async () => {

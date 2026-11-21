@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { normalizeConfig } from '../src/host/config.js'
+import { compileRules } from '../src/host/rules.js'
+import { createCapture } from '../src/host/capture.js'
+import { isInside as inside } from '../src/host/util.js'
+
+const root = process.platform === 'win32' ? 'C:\\work' : '/work'
+
+test('a persisted payload builds a review and reverts after a restart', async () => {
+  const state = { config: normalizeConfig({ history: { mode: 'full' } }), compiledRules: compileRules([]) }
+  const file = `${root}${process.platform === 'win32' ? '\\' : '/'}a.ts`
+  const files = new Map([[file, { content: 'AFTER', version: 'v2' }]])
+  const fs = {
+    async resolve(path) { return { targetKey: path, displayPath: path } },
+    async stat(target) {
+      const entry = files.get(target.targetKey)
+      return entry === undefined ? undefined : { type: 'file', version: entry.version, size: entry.content.length }
+    },
+    async writeText(target, content, options) {
+      const entry = files.get(target.targetKey)
+      if (options?.kind === 'replaceIfVersion' && entry?.version !== options.version) throw new Error('version')
+      files.set(target.targetKey, { content, version: 'v3' })
+      return { version: 'v3' }
+    },
+    async deleteFile() {},
+    contains(parent, child) { return inside(parent.targetKey, child.targetKey) },
+  }
+  const ctx = {
+    logger: { warn() {} },
+    fs,
+    workingDirectory: { get: () => root },
+    sessions: { get: () => undefined },
+    agents: { get: () => ({ status: 'idle' }) },
+  }
+  const capture = createCapture(ctx, state, { turn: () => undefined, latestEnded: () => undefined, addCapture: () => false })
+  const payload = {
+    sessionId: 's1',
+    turn: 1,
+    cwd: root,
+    files: [{ path: file, display: 'a.ts', changed: true, mark: 'M' }],
+    review: {
+      status: 'pending',
+      captures: [{
+        path: file,
+        display: 'a.ts',
+        kind: 'text',
+        before: 'BEFORE',
+        beforeVersion: 'v1',
+        afterExists: true,
+        afterVersion: 'v2',
+      }],
+    },
+  }
+  const review = await capture.buildReviewFromPayload(payload)
+  assert.equal(review.available, true)
+  assert.equal(review.fromHistory, true)
+  assert.equal(review.plan.length, 1)
+  assert.equal(review.plan[0].action, 'restore')
+  const outcome = await capture.revertFromPayload(payload)
+  assert.equal(outcome.code, 'OK')
+  assert.equal(outcome.status, 'reverted')
+  assert.equal(files.get(file).content, 'BEFORE')
+})
+
+test('a persisted payload with changed files refuses a revert', async () => {
+  const state = { config: normalizeConfig({ history: { mode: 'full' } }), compiledRules: compileRules([]) }
+  const file = `${root}${process.platform === 'win32' ? '\\' : '/'}a.ts`
+  const files = new Map([[file, { content: 'CHANGED AFTER TURN', version: 'v9' }]])
+  const fs = {
+    async resolve(path) { return { targetKey: path, displayPath: path } },
+    async stat(target) {
+      const entry = files.get(target.targetKey)
+      return entry === undefined ? undefined : { type: 'file', version: entry.version, size: entry.content.length }
+    },
+    async writeText() { throw new Error('must not write') },
+    async deleteFile() {},
+    contains() { return false },
+  }
+  const ctx = { logger: { warn() {} }, fs, workingDirectory: { get: () => root }, sessions: { get: () => undefined }, agents: { get: () => ({ status: 'idle' }) } }
+  const capture = createCapture(ctx, state, { turn: () => undefined, latestEnded: () => undefined, addCapture: () => false })
+  const payload = {
+    cwd: root,
+    files: [{ path: file, display: 'a.ts', changed: true }],
+    review: { status: 'pending', captures: [{ path: file, display: 'a.ts', kind: 'text', before: 'BEFORE', beforeVersion: 'v1', afterExists: true, afterVersion: 'v2' }] },
+  }
+  const review = await capture.buildReviewFromPayload(payload)
+  assert.equal(review.available, true)
+  assert.equal(review.conflicts.length, 1)
+  const outcome = await capture.revertFromPayload(payload)
+  assert.equal(outcome.code, 'REVERT_CONFLICT')
+})

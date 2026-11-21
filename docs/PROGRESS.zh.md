@@ -3,9 +3,9 @@
 > 使用方式：每个条目完成后把 `- [ ]` 改为 `- [x]`，并在「证据」列写入可复核的证据（命令输出摘要、检查结果、截图路径、用户确认）。
 > 未完成项必须在交付说明中保留原因；不允许把未验证项勾选为完成。
 
-- 文档版本：1.2（2026-11-20，DSH 0.2.2-rc.5 复验）
-- 当前阶段：**功能完成；rc.5 升级后已复验面板/守卫/设置入口；剩余为用户侧设置页保存与撤销 UI 的可选确认**
-- 总体状态：Host 与 Client 代码、53 项测试、安装与界面 DOM 取证完成；已知限制已记录
+- 文档版本：1.3（2026-11-21，性能优化与落盘历史）
+- 当前阶段：**功能完成；最近一轮落盘/重启回放已实现，待一次真实重启后的界面审批确认**
+- 总体状态：Host 与 Client 代码、66 项测试、安装与历史落盘验证完成；已知限制已记录
 
 ---
 
@@ -110,7 +110,7 @@
 | [x] | 中英文案写入 | 客户端内联字典 en/zh 全覆盖 |
 | [ ] | 亮/暗主题、390 px 窄栏、空态/错误态检查 | 待页面确认 |
 | [ ] | 无 `slot entry crashed`、无未处理 console 错误 | 槽位 active 已证明注册成功；渲染错误需看页面 console |
-| [x] | 单元测试全部通过 | 9 个文件、53 项：classify 9、client-smoke 4、config 5、guard 6、host-smoke 3、merge 6、revert 5、routes 6、rules 9 |
+| [x] | 单元测试全部通过 | 12 个文件、66 项：capture-history 2、classify 9、client-smoke 4、config 6、history 2、host-smoke 3、json-fields 5、merge 6、revert 5、routes 8、rules 9、capture-memory 1 |
 | [x] | 安装/重载/卸载回滚验证（部分） | 安装与启停均 applied；卸载回滚待最终按需执行 |
 | [ ] | UI/UX 子代理评审并修复实质问题 | 待面板可实际打开后进行 |
 | [x] | 视觉取证（`moli_fetch` 截图）或明确「渲染未验证」说明 | 无法携带 GUI 登录态，改用临时 DOM 探针取证：页签、面板文本、diff 类名、样式、计数与运行态均已读取（探针已卸载） |
@@ -122,16 +122,20 @@
 ## 验证记录：单元测试
 
 - 运行方式（Windows 沙箱禁止 `node --test` 的子进程管道，改为逐文件直接执行）：
+  - `node test/capture-history.test.js` → 2 pass
+  - `node test/capture-memory.test.js` → 1 pass
   - `node test/classify.test.js` → 9 pass
   - `node test/client-smoke.test.js` → 4 pass
-  - `node test/config.test.js` → 5 pass
+  - `node test/config.test.js` → 6 pass
   - `node test/guard.test.js` → 6 pass
+  - `node test/history.test.js` → 2 pass
   - `node test/host-smoke.test.js` → 3 pass
+  - `node test/json-fields.test.js` → 5 pass
   - `node test/merge.test.js` → 6 pass
   - `node test/revert.test.js` → 5 pass
-  - `node test/routes.test.js` → 6 pass
+  - `node test/routes.test.js` → 8 pass
   - `node test/rules.test.js` → 9 pass
-- 合计 **53 项通过，0 失败**。
+- 合计 **66 项通过，0 失败**。
 - `host-smoke` 覆盖完整 Host 装配：`apply` → guard/prompt/routes/command 注册 → 假事件折叠 → `/turn` 路由 → 前像捕获 → `/preview` → `/revert` 恢复文件内容。
 - `routes.test.js` 覆盖 7 条路由、错误码、配置保存与 review 响应脱敏（前像内容不返回浏览器）。
 - `client-smoke.test.js` 覆盖模块注册、Panel/Diff/Review/Settings 渲染分支，以及自动打开控制器在 `turn/end` 时调用 `openTab`。
@@ -148,6 +152,21 @@
 | 重启 DSH 后看不到修改内容 | 确认是 **已知限制**：diff 来自 DSH 的 `workspaceChanges` 内存记录；账本会从会话日志回放读取/修改清单，但 diff 不可恢复。面板改为显示「无 diff」与降级说明，不再显示 `+0 -0` | 探针：重启后回合 4 显示「工作区改动记录未保留…」与「无 diff」 |
 | 介绍是英文 | README 改为中文为主；`package.json` 描述改为中文；保留英文摘要段 | README.md、package.json |
 | DSH 升级到 rc.5 的影响 | 核对核心契约未变；适配新的插件设置页架构；路由/面板/守卫复验通过 | 详见 [UPGRADE.zh.md](./UPGRADE.zh.md) |
+
+## 性能优化与落盘历史（2026-11-21）
+
+| 项 | 实现 | 证据 |
+|---|---|---|
+| 大参数字段级提取 | `src/host/json-fields.js`；`write`/`edit` 只解码 `file_path`，跳过 content/old/new | 10 MiB 参数从约 27 ms 降到约 1 ms；`json-fields` 5 项测试 |
+| `pathKey` 预计算 | `compileRules` 预计算 key，`matchPath`/`searchOverlap` 直接比较 | 100 条规则约 169 µs → 38 µs/路径；rules 9 项通过 |
+| `/turns` 计数缓存 | `WeakMap` 按 `record.lastSeq + cwd` 缓存 | `routes` 测试第二次请求不再读 summary |
+| 前像只留最近 N 轮 | `review.retainTurns` 默认 1；`turn/end` 释放旧前像 | 最坏前像内存从 30 轮 × 25 MiB 降到约 25–32 MiB |
+| 前像内存上限 | `review.maxMemoryBytes`；超限记录 `skip-memory` | `capture-memory` 测试 |
+| 展开 diff 数量上限 | `ui.maxOpenDiffs`，默认 3；超出收起最早项 | 客户端受控展开状态（代码路径） |
+| 最近一轮落盘 | `src/host/history.js`；每轮一个 JSON 文件，默认 1 轮 | 实机重载后生成 `turn-8.json`；子代理真实回合生成 `53baa.../turn-2.json`，含 before 前像与 `review.status=pending`，`turn-1.json` 被 `history.turns=1` 淘汰；history 2 项测试 |
+| 重启后审查/撤销 | `buildReviewFromPayload` / `revertFromPayload`；版本冲突拒绝 | `capture-history` 2 项测试；路由回退 |
+| 所有数值上限可配置 | 设置页新增 retention/内存/文件数/大小/磁盘/turns/展开数 | `config` 6 项测试覆盖默认与裁剪 |
+| rc.5 设置入口 | 顶层 `settings.section` + 插件行 `plugins.row.config` | occupant active；`plugins.row.config` inspect |
 
 ## DSH 0.2.2-rc.5 升级评估
 
@@ -177,10 +196,11 @@
 | 项 | 原因 | 影响 |
 |---|---|---|
 | 设置页保存（真实 `configEditor.edit`） | Host 侧保存函数有 fake 测试；页面表单提交需用户操作 | 保存成功/失败提示待用户确认 |
-| 保留/撤销的界面操作 | Host 侧 `preview`/`revert` 已由 `host-smoke` 覆盖；面板按钮与二次确认需用户操作 | 撤销 UI 流程未由工具取证 |
-| 重启后 diff 不可用 | DSH `workspaceChanges` 仅内存；插件已把该限制显式展示为「无 diff」 | 文件清单可回放，diff 不可恢复（已知限制） |
+| 保留/撤销的界面操作 | Host 侧 `preview`/`revert` 已由 `host-smoke` 与持久化 payload 测试覆盖；面板按钮与二次确认需用户操作 | 撤销 UI 流程未由工具取证 |
+| 真实重启后的历史回放 | 历史文件已在实机重载后生成；完整进程重启后的面板/审批未由工具观察 | 建议重启一次后打开最近轮确认「来自落盘历史」与撤销 |
+| 历史落盘隐私 | `full` 会把修改前内容写入 `$DSH_HOME`；文件为当前用户权限 | 不需要回滚时切 `diffs`/`off`；详见 HISTORY.zh.md |
 | 当前轮运行中无 diff | 摘要由 DSH 在 `turn/end` 时生成；运行中只显示实时足迹 | 面板已提示「本轮进行中」 |
-| Host 模块代际 | 本轮通过启停插件行已验证新代码生效（`/turns` 新字段）；后续更新仍需重载/重启 | 升级后建议重启一次 |
+| Host 模块代际 | 本轮通过启停插件行已验证新代码生效（历史文件生成）；后续更新仍需重载/重启 | 升级后建议重启一次 |
 | shell 混淆命令 | 静态文本检查的固有限制 | 需 `shellMode: deny` 才有强保证；文档已声明 |
 | 子代理活动汇总 | v1 非目标 | 子代理会话各自记录 |
 | 非 git 工作区 diff | 仅文件工具足迹 | 面板有降级提示 |
@@ -190,9 +210,9 @@
 
 ## 需要用户配合
 
-1. 确认两个设置入口都能打开：顶部「设置 → 文件管控引擎」，以及「插件 → 本插件 → `file-control-engine` 行 → 配置」。
+1. 确认两个设置入口都能打开：顶部「设置 → 文件管控引擎」，以及「插件 → 本插件 → `file-control-engine` 行 → 配置」；确认新增的内存/文件/磁盘上限项可保存。
 2. 在设置页添加并保存一条测试规则，确认保存成功提示与拦截生效；随后删除。
-3. 对一个真实修改过的回合适用「撤销本轮修改」→ 查看预演 → 确认，检查文件恢复与结果提示。
+3. 做一轮真实的 `write`/`edit` 修改，结束后确认最近一轮已落盘；重启 DSH 后打开该会话，确认回放与「撤销本轮修改」可用。
 4. 若刚升级/更新过插件，重启一次 DSH 再刷新页面，确保加载最新 Host 模块与客户端资源。
 
 ---
@@ -205,3 +225,4 @@
 | 2026-11-20 | 实现完成：Host 15 个模块、客户端单文件、9 个测试文件共 50 项；安装并激活；补充验证记录与待确认项 |
 | 2026-11-20 | 规则热更新与守卫矩阵实测通过（read/grep/glob/write/pwsh/子代理/目录联接别名）；配置已恢复、测试产物已清理；测试增至 9 个文件 50 项 |
 | 2026-11-20 | 升级到 DSH 0.2.2-rc.5 后复验；新增 `plugins.row.config` 设置入口；修复轮次归属、计数不一致、灰名、运行中/重启 diff 提示；测试增至 53 项；README 改中文 |
+| 2026-11-21 | 性能优化：字段级提取、pathKey 预计算、`/turns` 计数缓存、前像仅留最近轮 + 内存上限、展开 diff 上限；新增最近一轮 diff/前像落盘与重启后回放/撤销；所有上限可在设置页修改；测试增至 66 项 |

@@ -20,7 +20,7 @@ DSH（DeepSeek Harness）插件：按**回合**展示 Agent 读取、修改、�
 - **Shell**：本轮的 shell 命令（截断），并提示无法逐文件追踪。
 - **被拦截**：每条守卫拒绝记录（工具、路径、命中规则）。
 
-回合账本保存在 Host 进程内（默认每会话最近 30 轮），插件重载后从会话日志回放；**diff 来自 DSH 的工作区比较（内存数据），重启后无法恢复**，面板会明确提示。
+回合账本保存在 Host 进程内（默认每会话最近 30 轮）；**最近一轮**的完整面板数据、diff 与前像（`full` 模式）会落盘到 `$DSH_HOME/state/file-control-engine/history/<session>/turn-<n>.json`。重启 DSH 后仍可回放最近一轮并审批撤销；更早的回合按 `history.turns` 保留（默认 1）。
 
 ## 受保护路径
 
@@ -29,6 +29,34 @@ DSH（DeepSeek Harness）插件：按**回合**展示 Agent 读取、修改、�
 shell 策略：`scan`（默认，命令文本命中保护路径即拒）、`deny`（有规则时拒绝所有 shell）、`off`（不检查）。
 
 **这是工具层的软约束，不是安全边界。** 刻意混淆的 shell（变量拼接、编码命令）、技能加载、会话搜索回放与 Host 内部读取无法按路径拦截；需要强保证时把 shell 策略设为 `deny`。
+
+## 性能与可调上限
+
+所有数值上限都在设置页可改，默认值如下：
+
+| 设置 | 默认 | 作用 |
+|---|---|---|
+| `retentionTurns` | 30 | Host 内存中保留的回合记录数 |
+| `review.maxFiles` / `maxFileBytes` | 50 / 512 KiB | 每轮前像文件数 / 单文件大小 |
+| `review.retainTurns` | 1 | 内存中保留前像的回合数（更早的前像释放） |
+| `review.maxMemoryBytes` | 32 MiB | 每会话前像内存上限 |
+| `ui.maxOpenDiffs` | 3 | 面板同时展开的 diff 数 |
+| `history.mode` | `full` | `off` / `diffs`（仅显示）/ `full`（含前像，可重启后撤销） |
+| `history.turns` | 1 | 磁盘保留的已完成回合数 |
+| `history.maxFiles` | 50 | 每轮最多落盘的文件 diff 数 |
+| `history.maxFileBytes` | 512 KiB | 落盘前像单文件上限 |
+| `history.maxDiffBytes` | 1 MiB | 单个 diff 上限 |
+| `history.maxTurnBytes` | 4 MiB | 单轮落盘上限 |
+| `history.maxSessionBytes` | 32 MiB | 每会话落盘上限 |
+
+正常使用下开销主要是工具调用时的同步路径匹配（微秒级）、每轮一次的前像读取（首次写入每路径一次）和面板打开时的合并计数；diff 仅在展开时生成。落盘在回合结束后异步生成 diff/序列化，不阻塞 `turn/end`。
+
+## 重启后回放与撤销
+
+- `history.mode: full` 会把最近一轮的 diff、文件清单与**修改前内容**写入 `$DSH_HOME`（仅本机用户目录，用户自定义上限可裁剪）。
+- 重启后打开该会话：面板从持久化数据回放；若文件在轮后未被改动，可再次「撤销本轮修改」；版本不匹配会以冲突拒绝。
+- 仅文件工具介导的 UTF-8 文本修改可撤销；shell/其他插件改动、二进制、超大文件仍只能显示，不能回滚。
+- 不需要回滚时建议 `history.mode: diffs`（只存 diff，不落文件内容）或 `off`；`history.turns`、`max*Bytes` 可进一步限制磁盘。
 
 ## 轮末保留 / 撤销
 
@@ -64,7 +92,7 @@ node --check index.js
 node test/<每个>.test.js     # Windows 沙箱下逐文件运行（node --test 的子进程管道会 EPERM）
 ```
 
-人工验收步骤见 [docs/VERIFY.zh.md](docs/VERIFY.zh.md)，DSH 0.2.2-rc.5 升级评估见 [docs/UPGRADE.zh.md](docs/UPGRADE.zh.md)。
+人工验收步骤见 [docs/VERIFY.zh.md](docs/VERIFY.zh.md)，DSH 0.2.2-rc.5 升级评估见 [docs/UPGRADE.zh.md](docs/UPGRADE.zh.md)，落盘历史设计见 [docs/HISTORY.zh.md](docs/HISTORY.zh.md)，性能数据见 [docs/PERFORMANCE.zh.md](docs/PERFORMANCE.zh.md)。
 
 ## English summary
 

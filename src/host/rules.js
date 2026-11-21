@@ -3,7 +3,7 @@
  * Pure functions over normalized absolute paths; canonical (realpath) matching
  * stays in the guard because it needs the async filesystem seam.
  */
-import { isInside, looksLikePath, normalizePath, pathKey, toSlashes } from './util.js'
+import { looksLikePath, normalizePath, pathKey, toSlashes } from './util.js'
 import { pathsFromPatch } from './patch.js'
 
 /** Tool names that run a shell command string. */
@@ -26,11 +26,20 @@ export function compileRules(rules) {
     .map(rule => ({ path: rule.path, note: typeof rule.note === 'string' ? rule.note : '', key: pathKey(rule.path) }))
 }
 
+/** Whether `childKey` equals or lives under `parentKey` (both already normalized). */
+function insideKey(parentKey, childKey) {
+  if (typeof parentKey !== 'string' || typeof childKey !== 'string') return false
+  if (childKey === parentKey) return true
+  return parentKey === '/' ? childKey.startsWith('/') : childKey.startsWith(parentKey + '/')
+}
+
 /** The first rule containing `absolute`, or undefined. */
 export function matchPath(absolute, compiled) {
   if (typeof absolute !== 'string' || absolute.length === 0) return undefined
+  // Normalize the candidate once; rules carry their key from compileRules().
+  const candidateKey = pathKey(absolute)
   for (const rule of compiled) {
-    if (isInside(rule.path, absolute)) return rule
+    if (insideKey(rule.key, candidateKey)) return rule
   }
   return undefined
 }
@@ -191,8 +200,9 @@ export function searchOverlap(args, cwd, compiled) {
     ? normalizePath(args.path, cwd)
     : normalizePath(cwd)
   if (root === undefined) return undefined
+  const rootKey = pathKey(root)
   for (const rule of compiled) {
-    if (isInside(root, rule.path) || isInside(rule.path, root)) return { rule, root }
+    if (insideKey(rootKey, rule.key) || insideKey(rule.key, rootKey)) return { rule, root }
   }
   return undefined
 }

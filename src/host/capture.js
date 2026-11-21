@@ -16,6 +16,7 @@ const KIND = {
   large: 'skip-large',
   failed: 'skip-failed',
   limit: 'skip-limit',
+  memory: 'skip-memory',
   directory: 'skip-directory',
 }
 
@@ -28,6 +29,17 @@ const MAX_SKIPS = 20
  * @param ledger - turn ledger.
  */
 export function createCapture(ctx, state, ledger) {
+  const capturedBytes = new Map()
+
+  // Release the per-session accounting when a session goes away.
+  try {
+    ctx.effect(() => ctx.on('session/disposed', session => {
+      if (typeof session?.id === 'string') capturedBytes.delete(session.id)
+    }))
+  } catch {
+    // The event may not exist in a minimal test context.
+  }
+
   const warn = (message) => {
     try {
       ctx.logger?.warn?.(message)
@@ -74,12 +86,32 @@ export function createCapture(ctx, state, ledger) {
 
   const addEntry = (sessionId, turn, entry) => {
     if (!ledger.addCapture(sessionId, turn, entry)) return
+    if (entry.kind === KIND.text && typeof entry.before === 'string') {
+      // JS strings are UTF-16; count a conservative two bytes per code unit.
+      capturedBytes.set(sessionId, (capturedBytes.get(sessionId) ?? 0) + entry.before.length * 2)
+    }
     if (entry.kind !== KIND.text) {
       const record = ledger.turn(sessionId, turn)
       if (record !== undefined) {
         const current = record.review?.skips ?? 0
         if (current < MAX_SKIPS && record.review !== undefined) record.review.skips = current + 1
       }
+    }
+  }
+
+  /** Release before-images that are older than the configured review window. */
+  const pruneCaptures = (sessionId) => {
+    const keep = Math.max(1, state.config.review.retainTurns)
+    const ended = ledger.turns(sessionId).filter(record => record.ended === true)
+    const keepSet = new Set(ended.slice(-keep).map(record => record.turn))
+    for (const record of ledger.turns(sessionId)) {
+      if (keepSet.has(record.turn)) continue
+      for (const entry of record.captures.values()) {
+        if (entry.kind !== KIND.text || typeof entry.before !== 'string') continue
+        capturedBytes.set(sessionId, Math.max(0, (capturedBytes.get(sessionId) ?? 0) - entry.before.length * 2))
+      }
+      record.captures.clear()
+      if (record.review !== undefined) record.review.frozen = null
     }
   }
 
@@ -132,6 +164,11 @@ export function createCapture(ctx, state, ledger) {
           addEntry(session.id, turn, { ...base, before: null, kind: KIND.binary })
           continue
         }
+        const bytes = text.length * 2
+        if ((capturedBytes.get(session.id) ?? 0) + bytes > state.config.review.maxMemoryBytes) {
+          addEntry(session.id, turn, { ...base, before: null, kind: KIND.memory })
+          continue
+        }
         addEntry(session.id, turn, { ...base, before: text, beforeVersion: info.version, kind: KIND.text })
       } catch (error) {
         warn(`file-control-engine: capture failed for ${absolute}: ${error instanceof Error ? error.message : String(error)}`)
@@ -140,9 +177,133 @@ export function createCapture(ctx, state, ledger) {
     }
   }
 
+  /**
+   * Build the review view for a persisted payload. The caller has already
+   * established that the payload is the latest persisted turn.
+   * @param payload - history payload.
+   */
+  const buildReviewFromPayload = async (payload) => {
+    const captures = new Map()
+    for (const entry of Array.isArray(payload?.review?.captures) ? payload.review.captures : []) {
+      if (entry === null || typeof entry !== 'object' || typeof entry.path !== 'string') continue
+      captures.set(pathKey(entry.path), entry)
+    }
+    const cwd = payload?.cwd
+    const current = new Map()
+    for (const [key, entry] of captures) {
+      if (entry.kind !== KIND.text) continue
+      try {
+        const target = await ctx.fs.resolve(entry.path, { cwd })
+        const info = await ctx.fs.stat(target)
+        current.set(key, { exists: info !== undefined, version: info?.version })
+      } catch {
+        current.set(key, { exists: false, version: undefined })
+      }
+    }
+    const plan = planRevert(captures, current)
+    const protectedConflicts = []
+    for (const item of plan.plan) {
+      const rule = matchPath(item.path, state.compiledRules)
+      if (rule !== undefined) protectedConflicts.push({ path: item.path, display: item.display, reason: 'protected' })
+    }
+    const nonRevertible = nonRevertibleOf(Array.isArray(payload?.files) ? payload.files : [], new Set(captures.keys()))
+    const skipped = [...plan.skipped]
+    for (const entry of captures.values()) {
+      if (entry.kind === KIND.text) continue
+      if (skipped.some(item => pathKey(item.path) === pathKey(entry.path))) continue
+      skipped.push({ path: entry.path, display: entry.display, reason: entry.kind })
+    }
+    const status = payload?.review?.status ?? 'none'
+    const available = status === 'pending'
+    let reason
+    if (!available) reason = status === 'unavailable' ? 'history-without-captures' : `already-${status}`
+    else if (plan.plan.length === 0 && plan.conflicts.length === 0) reason = 'nothing-captured'
+    return {
+      status,
+      available,
+      reason,
+      isLatest: true,
+      running: false,
+      capturedCount: captures.size,
+      plan: plan.plan,
+      conflicts: [...plan.conflicts, ...protectedConflicts],
+      nonRevertible,
+      skipped,
+      fromHistory: true,
+    }
+  }
+
+  /** Apply a review plan to disk, returning per-file outcomes. */
+  const applyPlan = async (plan, cwd) => {
+    const results = []
+    for (const item of plan) {
+      const rule = matchPath(item.path, state.compiledRules)
+      if (rule !== undefined) {
+        results.push({ path: item.path, display: item.display, ok: false, error: 'protected' })
+        continue
+      }
+      try {
+        const target = await ctx.fs.resolve(item.path, { cwd })
+        const info = await ctx.fs.stat(target)
+        if (item.expected === 'create') {
+          if (info !== undefined) {
+            results.push({ path: item.path, display: item.display, ok: false, error: 'recreated-after-turn' })
+            continue
+          }
+          await ctx.fs.writeText(target, item.before, { kind: 'createIfAbsent' })
+          results.push({ path: item.path, display: item.display, ok: true })
+          continue
+        }
+        if (info === undefined) {
+          results.push({ path: item.path, display: item.display, ok: false, error: 'missing' })
+          continue
+        }
+        if (typeof item.version === 'string' && info.version !== item.version) {
+          results.push({ path: item.path, display: item.display, ok: false, error: 'changed-after-turn' })
+          continue
+        }
+        if (item.action === 'restore' && typeof item.before === 'string') {
+          await ctx.fs.writeText(target, item.before, { kind: 'replaceIfVersion', version: info.version })
+        } else {
+          await ctx.fs.deleteFile(target, { version: info.version })
+        }
+        results.push({ path: item.path, display: item.display, ok: true })
+      } catch (error) {
+        results.push({
+          path: item.path,
+          display: item.display,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    const failed = results.filter(result => result.ok !== true)
+    return { status: failed.length === 0 ? 'reverted' : 'partial', results }
+  }
+
+  /** Apply the persisted review after a restart. */
+  const revertFromPayload = async (payload) => {
+    const review = await buildReviewFromPayload(payload)
+    if (!review.available) return { code: 'REVIEW_UNAVAILABLE', reason: review.reason, results: [] }
+    if (review.conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: review.conflicts, results: [] }
+    if (review.plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
+    const outcome = await applyPlan(review.plan, payload.cwd)
+    if (payload.review !== undefined) payload.review.status = outcome.status
+    return { code: 'OK', ...outcome }
+  }
+
+  /** Mark a persisted turn reviewed without touching files. */
+  const keepFromPayload = (payload) => {
+    if (payload?.review === undefined) return undefined
+    if (payload.review.status === 'pending') payload.review.status = 'kept'
+    return payload.review.status
+  }
+
   /** Freeze each captured file's state right after the turn ends. */
   const onTurnEnd = (session, record) => {
     if (record === undefined) return
+    // Release before-images outside the review window before freezing this turn.
+    pruneCaptures(session.id)
     if (state.config.review.revertEnabled !== true) {
       record.review.status = 'disabled'
       return
@@ -257,52 +418,22 @@ export function createCapture(ctx, state, ledger) {
     if (review.conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: review.conflicts, results: [] }
     if (review.plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
     const cwd = cwdOf(session)
-    const results = []
-    for (const item of review.plan) {
-      const rule = matchPath(item.path, state.compiledRules)
-      if (rule !== undefined) {
-        results.push({ path: item.path, display: item.display, ok: false, error: 'protected' })
-        continue
-      }
-      try {
-        const target = await ctx.fs.resolve(item.path, { cwd })
-        const info = await ctx.fs.stat(target)
-        if (item.expected === 'create') {
-          if (info !== undefined) {
-            results.push({ path: item.path, display: item.display, ok: false, error: 'recreated-after-turn' })
-            continue
-          }
-          await ctx.fs.writeText(target, item.before, { kind: 'createIfAbsent' })
-          results.push({ path: item.path, display: item.display, ok: true })
-          continue
-        }
-        if (info === undefined) {
-          results.push({ path: item.path, display: item.display, ok: false, error: 'missing' })
-          continue
-        }
-        if (typeof item.version === 'string' && info.version !== item.version) {
-          results.push({ path: item.path, display: item.display, ok: false, error: 'changed-after-turn' })
-          continue
-        }
-        if (item.action === 'restore' && typeof item.before === 'string') {
-          await ctx.fs.writeText(target, item.before, { kind: 'replaceIfVersion', version: info.version })
-        } else {
-          await ctx.fs.deleteFile(target, { version: info.version })
-        }
-        results.push({ path: item.path, display: item.display, ok: true })
-      } catch (error) {
-        results.push({
-          path: item.path,
-          display: item.display,
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-    }
-    const failed = results.filter(result => result.ok !== true)
-    record.review.status = failed.length === 0 ? 'reverted' : 'partial'
-    return { code: 'OK', status: record.review.status, results }
+    const outcome = await applyPlan(review.plan, cwd)
+    record.review.status = outcome.status
+    return { code: 'OK', status: outcome.status, results: outcome.results }
   }
 
-  return { captureBefore, onTurnEnd, buildReview, keep, revert, cwdOf, sessionOf, isRunning }
+  return {
+    captureBefore,
+    onTurnEnd,
+    buildReview,
+    buildReviewFromPayload,
+    revertFromPayload,
+    keepFromPayload,
+    revert,
+    keep,
+    cwdOf,
+    sessionOf,
+    isRunning,
+  }
 }

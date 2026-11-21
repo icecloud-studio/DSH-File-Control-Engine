@@ -4,6 +4,26 @@
  */
 import { looksLikePath, safeParseJson, walkStrings } from './util.js'
 import { pathsFromPatch } from './patch.js'
+import { extractStringFields } from './json-fields.js'
+
+/** The only fields these tools need; everything else (file contents) is skipped. */
+const STRING_FIELDS = Object.freeze({
+  read: ['file_path'],
+  read_image: ['file_path'],
+  write: ['file_path'],
+  edit: ['file_path'],
+  str_replace_editor: ['path', 'command'],
+  apply_patch: ['input'],
+  grep: ['pattern', 'path', 'include'],
+  glob: ['pattern', 'path'],
+  pwsh: ['command', 'workdir'],
+  bash: ['command', 'workdir'],
+  terminal_send: ['text'],
+  terminal_open: ['cwd'],
+  office_render: ['input'],
+  office_convert: ['input'],
+  office_recalculate: ['input'],
+})
 
 /** Tools that never reveal or touch files; skipped by the generic path walk. */
 const NON_FILE_TOOLS = new Set([
@@ -30,7 +50,20 @@ function empty() {
  */
 export function classifyCall(tool, rawArguments) {
   const result = empty()
-  const args = typeof rawArguments === 'string' ? safeParseJson(rawArguments) : rawArguments
+  let args
+  if (typeof rawArguments === 'string') {
+    const fields = STRING_FIELDS[tool]
+    if (fields === undefined) {
+      args = safeParseJson(rawArguments)
+    } else {
+      // Avoid materialising a large `content`/`old_string`/`new_string` value:
+      // decode only the few strings this classifier reads.
+      const extracted = extractStringFields(rawArguments, fields)
+      args = extracted === undefined ? safeParseJson(rawArguments) : extracted
+    }
+  } else {
+    args = rawArguments
+  }
   if (args === undefined || args === null || typeof args !== 'object') {
     if (typeof tool === 'string' && tool.length > 0) result.others.push({ tool, path: undefined })
     return result

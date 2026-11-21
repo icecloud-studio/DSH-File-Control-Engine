@@ -12,6 +12,8 @@ export const PROTECTION_MODES = ['on', 'off']
 export const SHELL_MODES = ['scan', 'deny', 'off']
 /** Allowed values for `autoOpen`. */
 export const AUTO_OPEN_MODES = ['changes', 'always', 'off']
+/** Allowed values for `history.mode`. */
+export const HISTORY_MODES = ['off', 'diffs', 'full']
 
 /** Hard cap on configured rules. */
 export const MAX_RULES = 100
@@ -21,7 +23,23 @@ export const DEFAULTS = Object.freeze({
   protection: Object.freeze({ mode: 'on', rules: Object.freeze([]), shellMode: 'scan' }),
   autoOpen: 'changes',
   retentionTurns: 30,
-  review: Object.freeze({ revertEnabled: true, maxFiles: 50, maxFileBytes: 524288 }),
+  review: Object.freeze({
+    revertEnabled: true,
+    maxFiles: 50,
+    maxFileBytes: 524288,
+    retainTurns: 1,
+    maxMemoryBytes: 32 * 1024 * 1024,
+  }),
+  history: Object.freeze({
+    mode: 'full',
+    turns: 1,
+    maxFiles: 50,
+    maxFileBytes: 524288,
+    maxDiffBytes: 1024 * 1024,
+    maxTurnBytes: 4 * 1024 * 1024,
+    maxSessionBytes: 32 * 1024 * 1024,
+  }),
+  ui: Object.freeze({ maxOpenDiffs: 3 }),
 })
 
 /**
@@ -95,12 +113,34 @@ export function normalizeConfig(raw, warn = () => {}) {
   const maxFiles = clampInt(reviewRaw.maxFiles, 1, 500, DEFAULTS.review.maxFiles)
   const maxFileBytes = clampInt(reviewRaw.maxFileBytes, 4096, 8 * 1024 * 1024, DEFAULTS.review.maxFileBytes)
   const revertEnabled = typeof reviewRaw.revertEnabled === 'boolean' ? reviewRaw.revertEnabled : DEFAULTS.review.revertEnabled
+  const retainTurns = clampInt(reviewRaw.retainTurns, 1, 10, DEFAULTS.review.retainTurns)
+  const maxMemoryBytes = clampInt(reviewRaw.maxMemoryBytes, 1024 * 1024, 512 * 1024 * 1024, DEFAULTS.review.maxMemoryBytes)
+
+  const historyRaw = isRecord(source.history) ? source.history : {}
+  let historyMode = typeof historyRaw.mode === 'string' ? historyRaw.mode : DEFAULTS.history.mode
+  if (!HISTORY_MODES.includes(historyMode)) {
+    warn(`history.mode must be one of ${HISTORY_MODES.join(', ')}; using full`)
+    historyMode = 'full'
+  }
+  const history = {
+    mode: historyMode,
+    turns: clampInt(historyRaw.turns, 1, 20, DEFAULTS.history.turns),
+    maxFiles: clampInt(historyRaw.maxFiles, 1, 500, DEFAULTS.history.maxFiles),
+    maxFileBytes: clampInt(historyRaw.maxFileBytes, 4096, 8 * 1024 * 1024, DEFAULTS.history.maxFileBytes),
+    maxDiffBytes: clampInt(historyRaw.maxDiffBytes, 4096, 16 * 1024 * 1024, DEFAULTS.history.maxDiffBytes),
+    maxTurnBytes: clampInt(historyRaw.maxTurnBytes, 64 * 1024, 64 * 1024 * 1024, DEFAULTS.history.maxTurnBytes),
+    maxSessionBytes: clampInt(historyRaw.maxSessionBytes, 1024 * 1024, 512 * 1024 * 1024, DEFAULTS.history.maxSessionBytes),
+  }
+  const uiRaw = isRecord(source.ui) ? source.ui : {}
+  const ui = { maxOpenDiffs: clampInt(uiRaw.maxOpenDiffs, 1, 20, DEFAULTS.ui.maxOpenDiffs) }
 
   return {
     protection: { mode, rules, shellMode },
     autoOpen,
     retentionTurns,
-    review: { revertEnabled, maxFiles, maxFileBytes },
+    review: { revertEnabled, maxFiles, maxFileBytes, retainTurns, maxMemoryBytes },
+    history,
+    ui,
   }
 }
 
@@ -128,5 +168,7 @@ export function publicConfig(config) {
     autoOpen: config.autoOpen,
     retentionTurns: config.retentionTurns,
     review: { ...config.review },
+    history: { ...config.history },
+    ui: { ...config.ui },
   }
 }

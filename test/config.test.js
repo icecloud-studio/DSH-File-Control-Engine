@@ -11,6 +11,33 @@ test('normalizeConfig applies defaults for an empty config', () => {
   assert.equal(config.autoOpen, 'changes')
   assert.equal(config.retentionTurns, DEFAULTS.retentionTurns)
   assert.equal(config.review.revertEnabled, true)
+  assert.equal(config.review.retainTurns, 1)
+  assert.equal(config.review.maxMemoryBytes, 32 * 1024 * 1024)
+  assert.equal(config.history.mode, 'full')
+  assert.equal(config.history.turns, 1)
+  assert.equal(config.history.maxSessionBytes, 32 * 1024 * 1024)
+  assert.equal(config.ui.maxOpenDiffs, 3)
+})
+
+test('numeric caps and history mode are clamped/validated independently', () => {
+  const warnings = []
+  const config = normalizeConfig({
+    review: { retainTurns: 999, maxMemoryBytes: 1, maxFiles: 0, maxFileBytes: 1 },
+    history: { mode: 'forever', turns: 0, maxFiles: 9999, maxDiffBytes: 1, maxTurnBytes: 1, maxSessionBytes: 1 },
+    ui: { maxOpenDiffs: 100 },
+  }, message => warnings.push(message))
+  assert.equal(config.review.retainTurns, 10)
+  assert.equal(config.review.maxMemoryBytes, 1024 * 1024)
+  assert.equal(config.review.maxFiles, 1)
+  assert.equal(config.review.maxFileBytes, 4096)
+  assert.equal(config.history.mode, 'full')
+  assert.equal(config.history.turns, 1)
+  assert.equal(config.history.maxFiles, 500)
+  assert.equal(config.history.maxDiffBytes, 4096)
+  assert.equal(config.history.maxTurnBytes, 64 * 1024)
+  assert.equal(config.history.maxSessionBytes, 1024 * 1024)
+  assert.equal(config.ui.maxOpenDiffs, 20)
+  assert.ok(warnings.some(message => message.includes('history.mode')))
 })
 
 test('normalizeConfig falls back for invalid enums and clamps numbers', () => {
@@ -42,4 +69,6 @@ test('publicConfig exposes only the browser-safe shape', () => {
   const published = publicConfig(config)
   assert.deepEqual(published.protection.rules, [{ path: absolute, note: 'n' }])
   assert.equal(published.review.maxFiles, 50)
+  assert.equal(published.history.mode, 'full')
+  assert.equal(published.ui.maxOpenDiffs, 3)
 })

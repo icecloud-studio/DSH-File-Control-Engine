@@ -14,6 +14,7 @@ import { createGuard } from './src/host/guard.js'
 import { installPrompt } from './src/host/prompt.js'
 import { registerRoutes } from './src/host/routes.js'
 import { registerCommand } from './src/host/command.js'
+import { createHistory } from './src/host/history.js'
 
 /** Loader identity. */
 export const name = 'file-control-engine'
@@ -44,12 +45,22 @@ export function apply(ctx, rawConfig) {
   ctx.effect(() => () => ledger.dispose())
   const capture = createCapture(ctx, state, ledger)
   ledger.onTurnEnd((session, record) => capture.onTurnEnd(session, record))
+  const history = createHistory(ctx, state, ledger)
+  ledger.onTurnEnd((session, record) => {
+    try {
+      void history.persistTurn(session, record).catch((error) => {
+        warn(`file-control-engine: history save failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    } catch (error) {
+      warn(`file-control-engine: history save failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  })
   ledger.onSessionEvent()
   createGuard(ctx, state, ledger, capture)
   installPrompt(ctx, state)
 
   ctx.inject(['connection'], (connectionCtx) => {
-    registerRoutes(connectionCtx, host, state, ledger, capture)
+    registerRoutes(connectionCtx, host, state, ledger, capture, history)
   })
   ctx.inject(['commands'], (commandsCtx) => {
     registerCommand(commandsCtx, host, state)

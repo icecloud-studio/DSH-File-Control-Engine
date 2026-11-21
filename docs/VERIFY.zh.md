@@ -55,7 +55,26 @@
 4. 冲突验证（可选）：撤销前手动改一下该文件，再点撤销；预期整次撤销被拒并显示冲突原因。
 5. 旧回合验证（可选）：切到更早的回合；预期撤销按钮不可用，并说明「只有最新的已结束回合可以撤销」。
 
-## 4. 卸载 / 回滚验证
+## 4. 落盘历史与重启后回放
+
+1. 设置页确认 `history.mode` 为 `full`（默认），记下 `history.turns`（默认 1）与各上限。
+2. 让 Agent 用 `edit` 修改一个文本文件并结束该轮；等待几秒，确认 `$DSH_HOME/state/file-control-engine/history/<session>/turn-<n>.json` 出现（可在文件管理器查看）。
+3. 重启 DeepSeek Harness，重新打开同一会话：
+   - 预期：面板可显示最近一轮文件清单与 diff，带「来自落盘历史」提示；
+   - 预期：底部审查仍可用「撤销本轮修改」（若该文件在轮后未再改动）；若已改动则预演报冲突。
+4. 切到更早的回合；预期没有可用的撤销按钮。
+5. 将 `history.mode` 改为 `off`，再完成一轮；预期不再生成新历史文件。
+
+## 5. 上限与设置项
+
+1. 设置页应出现「内存、审查与界面上限」和「落盘历史」两组数字输入：
+   - `retentionTurns`、`review.retainTurns`、`review.maxMemoryBytes`、`ui.maxOpenDiffs`；
+   - `history.turns`、`maxFiles`、`maxFileBytes`、`maxDiffBytes`、`maxTurnBytes`、`maxSessionBytes`。
+2. 同时展开 4 个带 diff 的文件；预期最多保留 3 个（默认），最早的自动收起。
+3. 把 `review.maxMemoryBytes` 调到 1 MiB，修改一个大于该值的文本文件；预期审查里该文件是「达到前像内存上限」，不可撤销但不影响文件修改。
+4. 将 `history.mode` 切到 `diffs`；预期重启后可看 diff，但撤销显示「落盘历史不含前像」。
+
+## 6. 卸载 / 回滚验证
 
 1. 插件管理页停用 `file-control-engine`。
    - 预期：右侧栏「文件管控引擎」页签消失；`/sentinel` 不再可用；受保护规则不再拦截。

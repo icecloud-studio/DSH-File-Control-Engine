@@ -74,6 +74,77 @@ function viewOf(ctx, ledger, sessionId, session, record) {
   return { cwd, summary, merged }
 }
 
+/** Per-record merged-count cache: invalidated by the ledger's last seen seq. */
+const countsCache = new WeakMap()
+
+/** Counts for the turn catalog; costly merges are reused between panel opens. */
+function countsOf(ctx, sessionId, record, cwd) {
+  const cached = countsCache.get(record)
+  if (cached !== undefined && cached.seq === record.lastSeq && cached.cwd === cwd) return cached.counts
+  const merged = mergeTurn(record, summaryOf(ctx, sessionId, record), cwd)
+  const counts = {
+    changed: merged.changedCount,
+    read: merged.readCount,
+    blocked: merged.blockedCount,
+  }
+  countsCache.set(record, { seq: record.lastSeq, cwd, counts })
+  return counts
+}
+/** Browser-facing policy snapshot. */
+function policyOf(state) {
+  return {
+    autoOpen: state.config.autoOpen,
+    protection: {
+      mode: state.config.protection.mode,
+      shellMode: state.config.protection.shellMode,
+      rules: state.config.protection.rules.map(rule => ({ path: rule.path, note: rule.note })),
+    },
+    review: {
+      revertEnabled: state.config.review.revertEnabled,
+      retainTurns: state.config.review.retainTurns,
+      maxMemoryBytes: state.config.review.maxMemoryBytes,
+      maxFiles: state.config.review.maxFiles,
+      maxFileBytes: state.config.review.maxFileBytes,
+    },
+    history: { ...state.config.history },
+    ui: { ...state.config.ui },
+    retentionTurns: state.config.retentionTurns,
+  }
+}
+
+/** Build the browser response for a persisted turn. */
+function turnFromPayload(payload, review) {
+  const degraded = ['from-history', ...(Array.isArray(payload.degraded) ? payload.degraded : [])]
+  if (payload.summary === null) degraded.push('changes-unavailable')
+  return {
+    turn: payload.turn,
+    ended: true,
+    startedAt: payload.startedAt,
+    reads: payload.reads ?? [],
+    writes: payload.writes ?? [],
+    deletes: payload.deletes ?? [],
+    searches: payload.searches ?? [],
+    shell: payload.shell ?? [],
+    others: payload.others ?? [],
+    denied: payload.denied ?? [],
+    changed: payload.summary === null
+      ? null
+      : {
+        seq: null,
+        total: payload.summary.total,
+        added: payload.summary.added,
+        deleted: payload.summary.deleted,
+        files: payload.summary.files.length,
+      },
+    files: payload.files ?? [],
+    counts: payload.counts ?? { changed: 0, read: 0, blocked: 0 },
+    review: publicReview(review),
+    truncated: false,
+    degraded,
+    persisted: true,
+  }
+}
+
 /** Strip captured file contents from a review view before it reaches the browser. */
 function publicReview(review) {
   if (review === undefined || review === null) return null
@@ -118,7 +189,12 @@ async function bodyOf(request) {
  * @param ledger - turn ledger.
  * @param capture - capture/review controller.
  */
-export function registerRoutes(connectionCtx, host, state, ledger, capture) {
+export function registerRoutes(connectionCtx, host, state, ledger, capture, history) {
+  const store = history ?? {
+    load: async () => undefined,
+    list: async () => [],
+    updateReviewStatus: async () => {},
+  }
   const connection = connectionCtx.connection
   if (connection === undefined || connection.fetch === undefined) return
   const ctx = host.ctx
@@ -127,17 +203,53 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture) {
     const url = new URL(request.url, 'http://localhost')
     const sessionId = url.searchParams.get('sessionId') ?? ''
     const session = liveSession(ctx, ledger, sessionId)
-    if (session === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live in the current Host process.', 404)
+    if (session === undefined) {
+      const persisted = await store.list(sessionId)
+      if (persisted.length === 0) {
+        return failure('SESSION_NOT_LIVE', 'This session is not live and has no persisted history.', 404)
+      }
+      const latest = persisted.at(-1)
+      return json({
+        sessionId,
+        latestTurn: latest.turn,
+        historical: true,
+        turns: persisted.map(payload => ({
+          turn: payload.turn,
+          ended: true,
+          startedAt: payload.startedAt,
+          reads: (payload.reads ?? []).length,
+          writes: (payload.writes ?? []).length,
+          deletes: (payload.deletes ?? []).length,
+          searches: (payload.searches ?? []).length,
+          shell: (payload.shell ?? []).length,
+          denied: (payload.denied ?? []).length,
+          changed: payload.summary !== null,
+          hasReview: Array.isArray(payload.review?.captures)
+            && payload.review.captures.some(entry => entry.kind === 'text'),
+          reviewStatus: payload.review?.status ?? 'none',
+          truncated: false,
+          changedFiles: payload.counts?.changed ?? 0,
+          readFiles: payload.counts?.read ?? 0,
+          blockedFiles: payload.counts?.blocked ?? 0,
+          persisted: true,
+        })),
+        policy: policyOf(state),
+      })
+    }
     const records = ledger.turns(sessionId)
     const latest = records.at(-1)
     const cwd = cwdOf(ledger, sessionId, session)
+    const persisted = await store.list(sessionId)
+    const persistedByTurn = new Map(persisted.map(payload => [payload.turn, payload]))
     return json({
       sessionId,
       latestTurn: latest === undefined ? null : latest.turn,
       turns: records.map(record => {
         // The catalog's counts must mean the same thing as the panel's: distinct
-        // merged files, not raw tool-call touches.
-        const merged = mergeTurn(record, summaryOf(ctx, sessionId, record), cwd)
+        // merged files, not raw tool-call touches. Prefer a persisted turn's
+        // counts after a restart (the live summary is gone), otherwise cache.
+        const saved = persistedByTurn.get(record.turn)
+        const counts = saved?.counts ?? countsOf(ctx, sessionId, record, cwd)
         return {
           turn: record.turn,
           ended: record.ended,
@@ -148,25 +260,18 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture) {
           searches: record.searches.length,
           shell: record.shell.length,
           denied: record.denied.length,
-          changed: record.changesSeq !== null,
-          hasReview: record.captures.size > 0,
-          reviewStatus: record.review?.status ?? 'none',
+          changed: record.changesSeq !== null || saved?.summary !== null,
+          hasReview: record.captures.size > 0
+            || (Array.isArray(saved?.review?.captures) && saved.review.captures.some(entry => entry.kind === 'text')),
+          reviewStatus: saved?.review?.status ?? record.review?.status ?? 'none',
           truncated: record.truncated,
-          changedFiles: merged.changedCount,
-          readFiles: merged.readCount,
-          blockedFiles: merged.blockedCount,
+          changedFiles: counts.changed,
+          readFiles: counts.read,
+          blockedFiles: counts.blocked,
+          persisted: saved !== undefined || undefined,
         }
       }),
-      policy: {
-        autoOpen: state.config.autoOpen,
-        protection: {
-          mode: state.config.protection.mode,
-          shellMode: state.config.protection.shellMode,
-          rules: state.config.protection.rules.map(rule => ({ path: rule.path, note: rule.note })),
-        },
-        review: { revertEnabled: state.config.review.revertEnabled },
-        retentionTurns: state.config.retentionTurns,
-      },
+      policy: policyOf(state),
     })
   }
 
@@ -174,10 +279,25 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture) {
     const url = new URL(request.url, 'http://localhost')
     const sessionId = url.searchParams.get('sessionId') ?? ''
     const turn = integerParam(url.searchParams.get('turn') ?? '')
+    if (turn === undefined) return failure('TURN_INVALID', 'turn must be a non-negative integer.', 400)
     const session = liveSession(ctx, ledger, sessionId)
-    if (session === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live in the current Host process.', 404)
-    const record = ledger.turn(sessionId, turn)
-    if (record === undefined) return failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded for this session.`, 404)
+    const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
+    const persisted = await store.load(sessionId, turn)
+    if (record === undefined && persisted === undefined) {
+      return session === undefined
+        ? failure('SESSION_NOT_LIVE', 'This session is not live and has no persisted history.', 404)
+        : failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded for this session.`, 404)
+    }
+    const liveSummary = record === undefined ? null : summaryOf(ctx, sessionId, record)
+    // After a restart the ledger can replay tool activity but not the Host's
+    // in-memory comparison; use the durable turn (files, counts, captures).
+    if (persisted !== undefined && (record === undefined || liveSummary === null)) {
+      const review = await capture.buildReviewFromPayload(persisted)
+      return json(turnFromPayload(persisted, review))
+    }
+    if (session === undefined) {
+      return failure('SESSION_NOT_LIVE', 'This session is not live and has no persisted turn.', 404)
+    }
     const { cwd, summary, merged } = viewOf(ctx, ledger, sessionId, session, record)
     const review = await capture.buildReview(sessionId, turn, merged.files)
     const degraded = []
@@ -234,26 +354,35 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture) {
     const sessionId = url.searchParams.get('sessionId') ?? ''
     const turn = integerParam(url.searchParams.get('turn') ?? '')
     const index = integerParam(url.searchParams.get('index') ?? '')
+    if (turn === undefined || index === undefined) return failure('DIFF_INDEX', 'turn and index must be non-negative integers.', 400)
     const session = liveSession(ctx, ledger, sessionId)
-    if (session === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live in the current Host process.', 404)
-    const record = ledger.turn(sessionId, turn)
-    if (record === undefined) return failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded.`, 404)
-    const service = ctx.get('workspaceChanges')
-    if (service === undefined || record.changesSeq === null) {
-      return failure('DIFF_UNAVAILABLE', 'Workspace comparisons are not available for this turn.', 409)
+    const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
+    const summary = record === undefined ? null : summaryOf(ctx, sessionId, record)
+    if (record !== undefined && summary !== null) {
+      const service = ctx.get('workspaceChanges')
+      if (service === undefined || record.changesSeq === null) {
+        return failure('DIFF_UNAVAILABLE', 'Workspace comparisons are not available for this turn.', 409)
+      }
+      if (index >= summary.files.length) {
+        return failure('DIFF_INDEX', 'The requested file index is outside this turn.', 400)
+      }
+      try {
+        const diff = await service.diff(sessionId, record.changesSeq, index, request.signal)
+        if (diff === undefined) return failure('DIFF_UNAVAILABLE', 'The comparison is no longer available.', 409)
+        return json(diff)
+      } catch (error) {
+        return failure('DIFF_FAILED', error instanceof Error ? error.message : String(error), 409)
+      }
     }
-    const summary = summaryOf(ctx, sessionId, record)
-    if (summary === null) return failure('DIFF_UNAVAILABLE', 'The workspace comparison was not retained for this turn.', 409)
-    if (index === undefined || index >= summary.files.length) {
-      return failure('DIFF_INDEX', 'The requested file index is outside this turn.', 400)
+    const persisted = await store.load(sessionId, turn)
+    if (persisted === undefined) {
+      return failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded.`, 404)
     }
-    try {
-      const diff = await service.diff(sessionId, record.changesSeq, index, request.signal)
-      if (diff === undefined) return failure('DIFF_UNAVAILABLE', 'The comparison is no longer available.', 409)
-      return json(diff)
-    } catch (error) {
-      return failure('DIFF_FAILED', error instanceof Error ? error.message : String(error), 409)
+    const diff = persisted.diffs?.[index]
+    if (diff === undefined) {
+      return failure('DIFF_UNAVAILABLE', 'No persisted comparison is available for this file.', 409)
     }
+    return json(diff)
   }
 
   const handleConfigGet = async () => json({ config: publicConfig(state.config) })
@@ -284,14 +413,19 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture) {
     if (body === undefined) return failure('INVALID_JSON', 'The request body is not valid JSON.', 400)
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
     const turn = integerParam(String(body?.turn ?? ''))
+    if (turn === undefined) return failure('TURN_INVALID', 'turn must be a non-negative integer.', 400)
     const session = liveSession(ctx, ledger, sessionId)
-    if (session === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live in the current Host process.', 404)
-    const record = ledger.turn(sessionId, turn)
-    if (record === undefined) return failure('TURN_NOT_FOUND', `Turn ${String(turn)} is not recorded.`, 404)
-    const { merged } = viewOf(ctx, ledger, sessionId, session, record)
-    const review = await capture.buildReview(sessionId, turn, merged.files)
-    if (review === undefined) return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
-    return json(publicReview(review))
+    const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
+    const payload = await store.load(sessionId, turn)
+    if (record !== undefined && (record.captures.size > 0 || payload === undefined)) {
+      const { merged } = viewOf(ctx, ledger, sessionId, session, record)
+      const review = await capture.buildReview(sessionId, turn, merged.files)
+      if (review !== undefined) return json(publicReview(review))
+    }
+    if (payload !== undefined) {
+      return json(publicReview(await capture.buildReviewFromPayload(payload)))
+    }
+    return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
   }
 
   const handleKeep = async (request) => {
@@ -299,8 +433,18 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture) {
     if (body === undefined) return failure('INVALID_JSON', 'The request body is not valid JSON.', 400)
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
     const turn = integerParam(String(body?.turn ?? ''))
-    if (liveSession(ctx, ledger, sessionId) === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live.', 404)
-    const status = capture.keep(sessionId, turn)
+    if (turn === undefined) return failure('TURN_INVALID', 'turn must be a non-negative integer.', 400)
+    let status
+    const record = ledger.turn(sessionId, turn)
+    if (record !== undefined) status = capture.keep(sessionId, turn)
+    const payload = await store.load(sessionId, turn)
+    if (payload !== undefined) {
+      const persistedStatus = capture.keepFromPayload(payload)
+      if (persistedStatus !== undefined) {
+        await store.updateReviewStatus(sessionId, turn, persistedStatus)
+        status = persistedStatus
+      }
+    }
     if (status === undefined) return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
     return json({ status })
   }
@@ -310,8 +454,20 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture) {
     if (body === undefined) return failure('INVALID_JSON', 'The request body is not valid JSON.', 400)
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
     const turn = integerParam(String(body?.turn ?? ''))
-    if (liveSession(ctx, ledger, sessionId) === undefined) return failure('SESSION_NOT_LIVE', 'This session is not live.', 404)
-    const outcome = await capture.revert(sessionId, turn)
+    if (turn === undefined) return failure('TURN_INVALID', 'turn must be a non-negative integer.', 400)
+    const record = ledger.turn(sessionId, turn)
+    const payload = await store.load(sessionId, turn)
+    let outcome
+    if (record !== undefined && (record.captures.size > 0 || payload === undefined)) {
+      outcome = await capture.revert(sessionId, turn)
+    } else if (payload !== undefined) {
+      outcome = await capture.revertFromPayload(payload)
+    } else {
+      return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
+    }
+    if (outcome.code === 'OK' && payload !== undefined) {
+      await store.updateReviewStatus(sessionId, turn, outcome.status)
+    }
     if (outcome.code === 'REVERT_CONFLICT') {
       return failure('REVERT_CONFLICT', 'Some files changed after the turn ended; the revert was refused.', 409, { conflicts: outcome.conflicts })
     }

@@ -115,7 +115,7 @@ function makeHarness() {
       defaultDirectory: root,
     },
   }
-  apply(ctx, { protection: { rules: [{ path: secret, note: '' }] } })
+  apply(ctx, { protection: { rules: [{ path: secret, note: '' }] }, history: { mode: 'off' } })
   return { ctx, session, listeners, routes, guards, promptSections, commands, fs }
 }
 

@@ -67,6 +67,10 @@ window.__ModuleLoader__.load({
         'panel.degraded.no-changes-event': 'No workspace-change announcement for this turn; only file-tool activity is shown.',
         'panel.degraded.changes-unavailable': 'The workspace comparison was not retained; only file-tool activity is shown.',
         'panel.degraded.truncated': 'The ledger for this turn was truncated.',
+        'panel.degraded.from-history': 'Loaded from persisted history.',
+        'panel.degraded.diffs-dropped': 'The persisted comparison exceeded a size limit.',
+        'panel.degraded.captures-trimmed': 'Some before-images were trimmed by limits.',
+        'panel.degraded.history-too-large': 'Some persisted data was omitted by limits.',
         'panel.truncated': 'Some entries were truncated.',
         'panel.more': 'Show more ({count})',
         'panel.pattern': 'pattern',
@@ -111,6 +115,8 @@ window.__ModuleLoader__.load({
         'review.reason.skip-large': 'file too large',
         'review.reason.skip-failed': 'capture failed',
         'review.reason.skip-limit': 'capture limit reached',
+        'review.reason.skip-memory': 'before-image memory cap reached',
+        'review.reason.history-without-captures': 'persisted without before-images',
         'review.reason.skip-directory': 'not a regular file',
         'review.reason.created-then-deleted': 'created and deleted within the turn',
         'review.reason.missing': 'the file is missing now',
@@ -142,6 +148,23 @@ window.__ModuleLoader__.load({
         'settings.revertEnabled': 'Offer keep/revert at the end of a turn',
         'settings.maxFiles': 'Revert file limit per turn',
         'settings.maxFileBytes': 'Revert size limit per file (bytes)',
+        'settings.limits': 'Memory, review and interface limits',
+        'settings.retentionTurns': 'Turn records kept in memory',
+        'settings.retainTurns': 'Turns whose before-images stay in memory',
+        'settings.maxMemoryBytes': 'Before-image memory cap per session (bytes)',
+        'settings.maxOpenDiffs': 'Diffs open at the same time',
+        'settings.history': 'Persisted history (restart playback)',
+        'settings.historyMode': 'History mode',
+        'settings.historyOff': 'Off',
+        'settings.historyDiffs': 'Diffs only',
+        'settings.historyFull': 'Diffs + before-images (allows revert)',
+        'settings.historyTurns': 'Finished turns kept on disk',
+        'settings.historyMaxFiles': 'Files per persisted turn',
+        'settings.historyMaxFileBytes': 'Persisted before-image size cap (bytes)',
+        'settings.historyMaxDiffBytes': 'Persisted diff size cap (bytes)',
+        'settings.historyMaxTurnBytes': 'Persisted turn size cap (bytes)',
+        'settings.historyMaxSessionBytes': 'Persisted session size cap (bytes)',
+        'settings.historyHint': 'History is stored under $DSH_HOME/state/file-control-engine/history. "Full" writes file contents so a restart can still revert; lower the caps or choose "Diffs only"/"Off" to reduce disk use.',
         'settings.save': 'Save',
         'settings.saving': 'Saving…',
         'settings.saved': 'Saved.',
@@ -199,6 +222,10 @@ window.__ModuleLoader__.load({
         'panel.degraded.no-changes-event': '本轮没有工作区改动公告，仅显示文件工具足迹。',
         'panel.degraded.changes-unavailable': '本轮的工作区改动记录未保留，仅显示文件工具足迹。',
         'panel.degraded.truncated': '本轮账本已截断。',
+        'panel.degraded.from-history': '来自落盘历史。',
+        'panel.degraded.diffs-dropped': 'diff 超过上限，未落盘。',
+        'panel.degraded.captures-trimmed': '部分前像因上限被裁剪。',
+        'panel.degraded.history-too-large': '历史数据超过上限，部分内容省略。',
         'panel.truncated': '部分记录已截断。',
         'panel.more': '显示更多（{count}）',
         'panel.pattern': '模式',
@@ -243,6 +270,8 @@ window.__ModuleLoader__.load({
         'review.reason.skip-large': '文件过大',
         'review.reason.skip-failed': '捕获失败',
         'review.reason.skip-limit': '达到捕获上限',
+        'review.reason.skip-memory': '达到前像内存上限',
+        'review.reason.history-without-captures': '落盘历史不含前像',
         'review.reason.skip-directory': '不是普通文件',
         'review.reason.created-then-deleted': '本轮内创建后又删除',
         'review.reason.missing': '文件当前不存在',
@@ -274,6 +303,23 @@ window.__ModuleLoader__.load({
         'settings.revertEnabled': '轮末提供保留/撤销',
         'settings.maxFiles': '单轮撤销文件上限',
         'settings.maxFileBytes': '单文件撤销大小上限（字节）',
+        'settings.limits': '内存、审查与界面上限',
+        'settings.retentionTurns': '内存中保留的回合记录数',
+        'settings.retainTurns': '内存中保留前像的回合数',
+        'settings.maxMemoryBytes': '每会话前像内存上限（字节）',
+        'settings.maxOpenDiffs': '同时展开的 diff 数量',
+        'settings.history': '落盘历史（重启后回放）',
+        'settings.historyMode': '历史模式',
+        'settings.historyOff': '关闭',
+        'settings.historyDiffs': '仅 diff',
+        'settings.historyFull': 'diff + 前像（可撤销）',
+        'settings.historyTurns': '磁盘保留回合数',
+        'settings.historyMaxFiles': '每轮落盘文件数',
+        'settings.historyMaxFileBytes': '落盘前像单文件上限（字节）',
+        'settings.historyMaxDiffBytes': '单个 diff 上限（字节）',
+        'settings.historyMaxTurnBytes': '单轮落盘上限（字节）',
+        'settings.historyMaxSessionBytes': '每会话落盘上限（字节）',
+        'settings.historyHint': '历史保存在 $DSH_HOME/state/file-control-engine/history；「diff + 前像」会把修改前文件内容写入磁盘，以便重启后撤销。可用下方的上限或切换为「仅 diff」「关闭」控制磁盘占用。',
         'settings.save': '保存',
         'settings.saving': '保存中…',
         'settings.saved': '已保存。',
@@ -579,19 +625,18 @@ window.__ModuleLoader__.load({
     }
 
     /** One merged file row with an optional inline comparison. */
-    function FileRow({ file, sessionId, turn, t, showCounts, running }) {
-      const [open, setOpen] = useState(false)
+    function FileRow({ file, sessionId, turn, t, showCounts, running, expanded, onToggle }) {
       const hasDiff = file.changed === true && Number.isSafeInteger(file.index)
       const diffUrl = hasDiff
         ? `api/file-control.diff?sessionId=${encode(sessionId)}&turn=${encode(turn)}&index=${encode(file.index)}`
         : undefined
-      const expanded = open && diffUrl !== undefined
+      const open = expanded === true && diffUrl !== undefined
       return h('div', { className: cx('fce-file', file.blocked ? 'fce-blocked' : file.failed && 'fce-failed') },
         h('button', {
           type: 'button',
           className: 'fce-file-head',
-          'aria-expanded': expanded,
-          onClick: () => { if (diffUrl !== undefined) setOpen(value => !value) },
+          'aria-expanded': open,
+          onClick: () => { if (diffUrl !== undefined) onToggle?.(file.path) },
         },
         h('span', { className: 'fce-mark', 'data-mark': file.mark }, file.mark),
         h('span', {
@@ -607,11 +652,8 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'fce-tag' }, running === true ? t('panel.pendingTag') : t('panel.noSummaryTag'))
             : null,
         file.read === true && file.changed === true ? h('span', { className: 'fce-tag' }, t('panel.readTag')) : null,
-        h('span', null, diffUrl !== undefined ? (expanded ? '▾' : '▸') : '')),
-        expanded ? h(DiffLoader, { url: diffUrl, t }) : null,
-        open && diffUrl === undefined && file.changed === true
-          ? h('div', { className: 'fce-note' }, t('panel.noDiffHistory'))
-          : null,
+        h('span', null, diffUrl !== undefined ? (open ? '▾' : '▸') : '')),
+        open ? h(DiffLoader, { url: diffUrl, t }) : null,
         file.blocked === true ? h('div', { className: 'fce-note fce-danger' }, t('panel.blockedNote')) : null)
     }
 
@@ -769,6 +811,21 @@ window.__ModuleLoader__.load({
       const turnsUrl = `api/file-control.turns?sessionId=${encode(sessionId)}&_=${turnsNonce}`
       const turnsState = useFetch(turnsUrl, `${sessionId}:${turnsNonce}`)
       const rounds = turnsState.status === 'ready' && Array.isArray(turnsState.data?.turns) ? turnsState.data.turns : []
+      const configuredOpen = turnsState.status === 'ready' ? Number(turnsState.data?.policy?.ui?.maxOpenDiffs) : NaN
+      const maxOpenDiffs = Number.isSafeInteger(configuredOpen) && configuredOpen > 0 ? configuredOpen : 3
+      const [openPaths, setOpenPaths] = useState([])
+      const togglePath = (path) => {
+        setOpenPaths(previous => {
+          if (previous.includes(path)) return previous.filter(item => item !== path)
+          return [...previous, path].slice(-maxOpenDiffs)
+        })
+      }
+      useEffect(() => {
+        setOpenPaths([])
+      }, [selected])
+      useEffect(() => {
+        setOpenPaths(previous => previous.length <= maxOpenDiffs ? previous : previous.slice(-maxOpenDiffs))
+      }, [maxOpenDiffs])
 
       const lastRevision = useRef(-1)
 
@@ -877,6 +934,8 @@ window.__ModuleLoader__.load({
                 t,
                 showCounts: summaryReady,
                 running,
+                expanded: openPaths.includes(file.path),
+                onToggle: togglePath,
               })))
             : null,
           data !== null
@@ -889,6 +948,8 @@ window.__ModuleLoader__.load({
                 t,
                 showCounts: summaryReady,
                 running,
+                expanded: openPaths.includes(file.path),
+                onToggle: togglePath,
               })))
             : null,
           data !== null && Array.isArray(data.searches) && data.searches.length > 0
@@ -1094,6 +1155,23 @@ window.__ModuleLoader__.load({
           setError(t('settings.error', { message: messageOf(cause) }))
         }
       }
+      const numberRow = (label, value, min, max, apply) => h('div', { className: 'fce-settings-row' },
+        h('span', { className: 'fce-settings-label' }, label),
+        h('input', {
+          className: 'fce-input',
+          type: 'number',
+          min,
+          max,
+          value,
+          onChange: event => {
+            const nextValue = Number(event.target.value)
+            if (Number.isFinite(nextValue)) apply(nextValue)
+          },
+        }))
+      const setNumber = (group, key, value) => update(next => {
+        next[group] = next[group] ?? {}
+        next[group][key] = value
+      })
       return h('div', { className: 'fce-settings' },
         h(StyleTag),
         h('h2', null, t('settings.title')),
@@ -1193,6 +1271,41 @@ window.__ModuleLoader__.load({
             max: 8388608,
             value: draft.review?.maxFileBytes ?? 524288,
             onChange: event => { update(next => { next.review.maxFileBytes = Number(event.target.value) }) }})),
+
+        h('h3', null, t('settings.limits')),
+        numberRow(t('settings.retentionTurns'), draft.retentionTurns ?? 30, 1, 200,
+          value => update(next => { next.retentionTurns = value })),
+        numberRow(t('settings.retainTurns'), draft.review?.retainTurns ?? 1, 1, 10,
+          value => setNumber('review', 'retainTurns', value)),
+        numberRow(t('settings.maxMemoryBytes'), draft.review?.maxMemoryBytes ?? 33554432, 1048576, 536870912,
+          value => setNumber('review', 'maxMemoryBytes', value)),
+        numberRow(t('settings.maxOpenDiffs'), draft.ui?.maxOpenDiffs ?? 3, 1, 20,
+          value => setNumber('ui', 'maxOpenDiffs', value)),
+
+        h('h3', null, t('settings.history')),
+        h('div', { className: 'fce-settings-row' },
+          h('span', { className: 'fce-settings-label' }, t('settings.historyMode')),
+          h('select', {
+            className: 'fce-select fce-select-sm',
+            value: draft.history?.mode ?? 'full',
+            onChange: event => { update(next => { next.history = next.history ?? {}; next.history.mode = event.target.value }) },
+          },
+          h('option', { value: 'off' }, t('settings.historyOff')),
+          h('option', { value: 'diffs' }, t('settings.historyDiffs')),
+          h('option', { value: 'full' }, t('settings.historyFull')))),
+        numberRow(t('settings.historyTurns'), draft.history?.turns ?? 1, 1, 20,
+          value => setNumber('history', 'turns', value)),
+        numberRow(t('settings.historyMaxFiles'), draft.history?.maxFiles ?? 50, 1, 500,
+          value => setNumber('history', 'maxFiles', value)),
+        numberRow(t('settings.historyMaxFileBytes'), draft.history?.maxFileBytes ?? 524288, 4096, 8388608,
+          value => setNumber('history', 'maxFileBytes', value)),
+        numberRow(t('settings.historyMaxDiffBytes'), draft.history?.maxDiffBytes ?? 1048576, 4096, 16777216,
+          value => setNumber('history', 'maxDiffBytes', value)),
+        numberRow(t('settings.historyMaxTurnBytes'), draft.history?.maxTurnBytes ?? 4194304, 65536, 67108864,
+          value => setNumber('history', 'maxTurnBytes', value)),
+        numberRow(t('settings.historyMaxSessionBytes'), draft.history?.maxSessionBytes ?? 33554432, 1048576, 536870912,
+          value => setNumber('history', 'maxSessionBytes', value)),
+        h('div', { className: 'fce-note' }, t('settings.historyHint')),
 
         h('div', { className: 'fce-settings-row' },
           h('button', {
