@@ -104,6 +104,36 @@ test('per-file revert refuses a changed file without a before-image', async () =
   assert.equal(outcome.code, 'NOT_REVERTIBLE')
 })
 
+test('a turn without before-images offers keep but no revert', async () => {
+  const state = { config: normalizeConfig({ review: { selfDiff: false } }), compiledRules: compileRules([]) }
+  const record = {
+    turn: 1, ended: true, changesSeq: 1, reads: [], writes: [], deletes: [], searches: [], shell: [], others: [], denied: [], selfDiffs: new Map(),
+    captures: new Map(), review: { status: 'pending', frozen: null, decisions: new Map() },
+  }
+  const ledger = { turn: () => record, turns: () => [record], latestEnded: () => record, addCapture: () => false }
+  const ctx = {
+    logger: { warn() {} },
+    fs: { async resolve(path) { return { targetKey: path } }, async stat() { return undefined }, async writeText() { throw new Error('must not write') }, async deleteFile() {} },
+    workingDirectory: { get: () => root },
+    sessions: { get: () => ({ id: 's1', header: { cwd: root } }) },
+    agents: { get: () => ({ status: 'idle' }) },
+    get: () => undefined,
+    effect() {},
+    on() { return () => {} },
+  }
+  const capture = createCapture(ctx, state, ledger)
+  const files = [{ path: abs('shell.ts'), display: 'shell.ts', changed: true }]
+  const review = await capture.buildReview('s1', 1, files)
+  assert.equal(review.available, false)
+  assert.equal(review.keepAvailable, true)
+  assert.equal(review.fileActionsAvailable, true)
+  assert.equal(review.capturedCount, 0)
+  assert.equal(review.reason, 'nothing-captured')
+  const reverted = await capture.revert('s1', 1)
+  assert.equal(reverted.code, 'REVIEW_UNAVAILABLE')
+  assert.equal(await capture.keep('s1', 1, files), 'kept')
+})
+
 test('per-file actions work on a persisted payload after restart', async () => {
   const state = { config: normalizeConfig({ review: { selfDiff: false } }), compiledRules: compileRules([]) }
   const file = abs('a.ts')

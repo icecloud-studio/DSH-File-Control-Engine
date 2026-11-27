@@ -206,6 +206,10 @@ test('registered components render their main branches without throwing', () => 
   assert.deepEqual(contextual.rows.map(row => row.type), ['same', 'same', 'same', 'change', 'same'])
   assert.equal(contextual.rows[3].right.text, 'D')
 
+  // Turn-tail summary counts distinct merged files, not raw tool touches.
+  assert.deepEqual(api.summaryCountsOf({ reads: 4, writes: 10, deletes: 0, changedFiles: 7, readFiles: 0 }), { changed: 7, read: 0 })
+  assert.deepEqual(api.summaryCountsOf({ reads: 3, writes: 2, deletes: 1 }), { changed: 3, read: 3 })
+
   const fileRow = api.FileRow({
     file: { path: 'E:\\work\\a.ts', display: 'a.ts', changed: true, index: 0, mark: 'M', added: 1, deleted: 1 },
     sessionId: 's1',
@@ -262,6 +266,30 @@ test('registered components render their main branches without throwing', () => 
   assert.match(reviewText, /review\.keep/)
   assert.match(reviewText, /review\.revert/)
   assert.match(reviewText, /review\.keepHint/)
+
+  // Without a before-image keep stays available, but revert must not be
+  // offered even when an older Host still reports `available: true`.
+  const keepOnlyTree = api.ReviewBar({
+    sessionId: 's1',
+    turn: 1,
+    t,
+    onChanged: () => {},
+    review: {
+      status: 'pending',
+      available: true,
+      capturedCount: 0,
+      plan: [],
+      conflicts: [],
+      reason: 'nothing-captured',
+      nonRevertible: [{ path: 'x.ts', display: 'x.ts', reason: 'shell-or-external' }],
+      skipped: [],
+    },
+  })
+  const keepOnlyText = textOf(keepOnlyTree)
+  assert.match(keepOnlyText, /review\.keep/)
+  assert.doesNotMatch(keepOnlyText, /review\.revert/)
+  assert.match(keepOnlyText, /review\.unavailable/)
+  assert.match(keepOnlyText, /review\.nonRevertible/)
 
   // Settings page: its loading branch renders before config data arrives.
   const settingsTree = api.SettingsPage({ t, pickDirectory: async () => null })

@@ -223,15 +223,24 @@ export function createCapture(ctx, state, ledger) {
     const states = fileStates(pseudo, payload?.files)
     const status = states.length > 0 ? recomputeStatus(pseudo, payload?.files) : (payload?.review?.status ?? 'none')
     if (payload?.review !== undefined) payload.review.status = status
-    const available = status === 'pending'
+    // A turn can be kept without a before-image, but a revert needs at least
+    // one file that can actually be restored.
+    const keepAvailable = (status === 'pending' || status === 'partial')
+      && states.some(state => state.decision === 'pending')
+    const hasRevertible = plan.plan.length > 0
+    // Conflicts stay openable so the preview can explain them; a plan with no
+    // entries at all means there is nothing the button could ever apply.
+    const available = status === 'pending' && (hasRevertible || plan.conflicts.length > 0)
     const fileActionsAvailable = (status === 'pending' || status === 'partial')
       && states.some(state => state.decision === 'pending')
     let reason
-    if (!available) reason = status === 'unavailable' ? 'history-without-captures' : `already-${status}`
-    else if (plan.plan.length === 0 && plan.conflicts.length === 0) reason = 'nothing-captured'
+    if (status === 'unavailable') reason = 'history-without-captures'
+    else if (status !== 'pending') reason = `already-${status}`
+    else if (!available) reason = 'nothing-captured'
     return {
       status,
       available,
+      keepAvailable,
       fileActionsAvailable,
       reason,
       isLatest: true,
@@ -568,18 +577,29 @@ export function createCapture(ctx, state, ledger) {
     }
     const states = fileStates(record, files)
     const status = states.length > 0 ? recomputeStatus(record, files) : (record.review?.status ?? 'pending')
+    const pendingState = states.some(state => state.decision === 'pending')
+    // A turn can be kept without a before-image, but a revert needs at least
+    // one file that can actually be restored.
+    const keepAvailable = isLatest && !running
+      && (status === 'pending' || status === 'partial')
+      && pendingState
+    const hasRevertible = plan.plan.length > 0
+    // Conflicts stay openable so the preview can explain them; a plan with no
+    // entries at all means there is nothing the button could ever apply.
     const available = isLatest && !running && status === 'pending'
+      && (hasRevertible || plan.conflicts.length > 0)
     const fileActionsAvailable = isLatest && !running
       && (status === 'pending' || status === 'partial')
-      && states.some(state => state.decision === 'pending')
+      && pendingState
     let reason
     if (!isLatest) reason = latest === undefined ? 'no-finished-turn' : 'not-latest-turn'
     else if (running) reason = 'session-running'
     else if (status !== 'pending') reason = `already-${status}`
-    else if (plan.plan.length === 0 && plan.conflicts.length === 0) reason = 'nothing-captured'
+    else if (!available) reason = 'nothing-captured'
     return {
       status,
       available,
+      keepAvailable,
       fileActionsAvailable,
       reason,
       isLatest,

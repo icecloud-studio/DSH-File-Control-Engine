@@ -63,6 +63,36 @@ test('a persisted payload builds a review and reverts after a restart', async ()
   assert.equal(files.get(file).content, 'BEFORE')
 })
 
+test('a persisted payload without before-images offers keep but no revert', async () => {
+  const state = { config: normalizeConfig({ history: { mode: 'full' } }), compiledRules: compileRules([]) }
+  const file = `${root}${process.platform === 'win32' ? '\\' : '/'}a.ts`
+  const ctx = {
+    logger: { warn() {} },
+    fs: {
+      async resolve(path) { return { targetKey: path } },
+      async stat() { return undefined },
+      async writeText() { throw new Error('must not write') },
+      async deleteFile() {},
+    },
+    workingDirectory: { get: () => root },
+    sessions: { get: () => undefined },
+    agents: { get: () => ({ status: 'idle' }) },
+  }
+  const capture = createCapture(ctx, state, { turn: () => undefined, latestEnded: () => undefined, addCapture: () => false })
+  const payload = {
+    cwd: root,
+    files: [{ path: file, display: 'a.ts', changed: true }],
+    review: { status: 'pending', captures: [] },
+  }
+  const review = await capture.buildReviewFromPayload(payload)
+  assert.equal(review.available, false)
+  assert.equal(review.keepAvailable, true)
+  assert.equal(review.reason, 'nothing-captured')
+  const outcome = await capture.revertFromPayload(payload)
+  assert.equal(outcome.code, 'REVIEW_UNAVAILABLE')
+  assert.equal(capture.keepFromPayload(payload), 'kept')
+})
+
 test('a persisted payload with changed files refuses a revert', async () => {
   const state = { config: normalizeConfig({ history: { mode: 'full' } }), compiledRules: compileRules([]) }
   const file = `${root}${process.platform === 'win32' ? '\\' : '/'}a.ts`

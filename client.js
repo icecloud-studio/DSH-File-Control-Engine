@@ -512,6 +512,19 @@ window.__ModuleLoader__.load({
       return entry.changed === true || (entry.writes ?? 0) + (entry.deletes ?? 0) > 0
     }
 
+    /**
+     * Counts shown by the turn-tail chip. Prefer the catalog's distinct-file
+     * counts so the chip matches the panel; raw tool touches double-count a
+     * file edited several times in one turn.
+     */
+    function summaryCountsOf(entry) {
+      const changed = typeof entry?.changedFiles === 'number'
+        ? entry.changedFiles
+        : (entry?.writes ?? 0) + (entry?.deletes ?? 0)
+      const read = typeof entry?.readFiles === 'number' ? entry.readFiles : (entry?.reads ?? 0)
+      return { changed, read }
+    }
+
     /* ------------------------------------------------------------------ */
     /* Styles                                                              */
     /* ------------------------------------------------------------------ */
@@ -780,8 +793,17 @@ window.__ModuleLoader__.load({
       const nonRevertible = Array.isArray(review.nonRevertible) ? review.nonRevertible : []
       const skipped = Array.isArray(review.skipped) ? review.skipped : []
       const captured = typeof review.capturedCount === 'number' ? review.capturedCount : 0
+      // Keep and revert have different requirements: a turn can still be kept
+      // when no before-image exists, but then no revert may be offered. Gate
+      // the revert on a previewable plan too, so an older Host that still
+      // reported `available` for an empty plan cannot light the button.
+      const hasPlan = Array.isArray(review.plan) && review.plan.length > 0
+      const hasConflicts = Array.isArray(review.conflicts) && review.conflicts.length > 0
+      const revertAvailable = review.available === true && (hasPlan || hasConflicts)
+      const keepAvailable = review.keepAvailable === undefined ? review.available === true : review.keepAvailable === true
       if (status === 'none' || status === 'disabled') return null
-      if (captured === 0 && nonRevertible.length === 0 && status !== 'reverted' && status !== 'partial') return null
+      if (captured === 0 && nonRevertible.length === 0 && !keepAvailable
+        && status !== 'reverted' && status !== 'partial') return null
       const statusLabel = status === 'kept' ? t('review.kept')
         : status === 'reverted' ? t('review.reverted')
           : status === 'partial' ? t('review.partial') : null
@@ -837,16 +859,23 @@ window.__ModuleLoader__.load({
           failedCount > 0 ? ` · ${t('review.resultFailed', { failed: String(failedCount) })}` : null) : null,
         error !== null ? h('div', { className: 'fce-note fce-danger' }, error) : null,
         result === null && status === 'pending' && phase === 'idle'
-          ? (review.available === true
+          ? (keepAvailable || revertAvailable
             ? h(React.Fragment, null,
               h('div', { className: 'fce-review-row' },
-                h('button', { type: 'button', className: 'fce-btn', onClick: () => { void doKeep() } }, t('review.keep')),
-                h('button', {
-                  type: 'button',
-                  className: 'fce-btn fce-btn-danger',
-                  onClick: () => { void startPreview() },
-                }, t('review.revert'))),
-              h('div', { className: 'fce-note' }, t('review.keepHint')),
+                keepAvailable
+                  ? h('button', { type: 'button', className: 'fce-btn', onClick: () => { void doKeep() } }, t('review.keep'))
+                  : null,
+                revertAvailable
+                  ? h('button', {
+                    type: 'button',
+                    className: 'fce-btn fce-btn-danger',
+                    onClick: () => { void startPreview() },
+                  }, t('review.revert'))
+                  : null),
+              keepAvailable ? h('div', { className: 'fce-note' }, t('review.keepHint')) : null,
+              revertAvailable
+                ? null
+                : h('div', { className: 'fce-note' }, t('review.unavailable', { reason: reasonText(t, review.reason) })),
               nonRevertible.length > 0 ? h('div', { className: 'fce-note' },
                 t('review.nonRevertible'),
                 ': ',
@@ -1154,12 +1183,12 @@ window.__ModuleLoader__.load({
       if (state.status !== 'ready' || typeof turnNumber !== 'number') return null
       const entry = (state.data.turns ?? []).find(item => item.turn === turnNumber)
       if (entry === undefined || activityOf(entry) === 0) return null
-      const changed = (entry.writes ?? 0) + (entry.deletes ?? 0)
+      const { changed, read } = summaryCountsOf(entry)
       return h('button', {
         type: 'button',
         className: 'fce-chip-btn',
         onClick: () => { if (typeof openPanel === 'function') openPanel(turnNumber) },
-      }, t('chip.summary', { changed: String(changed), read: String(entry.reads ?? 0) }))
+      }, t('chip.summary', { changed: String(changed), read: String(read) }))
     }
 
     /** Settings navigation glyph for the top-level section. */
@@ -1716,7 +1745,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'sessions', 'uiWorkspace'],
       apply,
       // Namespaced render surface for the plugin's own offline smoke tests.
-      __test: { PanelBody, FilePanel, FileRow, buildMergedRows, inlineMergedRows, DiffView, ReviewBar, TurnTailChip, SettingsPage, PluginRowSettings },
+      __test: { PanelBody, FilePanel, FileRow, buildMergedRows, inlineMergedRows, DiffView, ReviewBar, TurnTailChip, summaryCountsOf, SettingsPage, PluginRowSettings },
     }
 
     /** Register every contribution and the automatic-opening controller. */
