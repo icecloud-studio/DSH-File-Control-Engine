@@ -236,6 +236,19 @@ export function createCapture(ctx, state, ledger) {
       if (item === null || typeof item !== 'object' || typeof item.path !== 'string' || typeof item.status !== 'string') continue
       decisions.set(pathKey(item.path), item.status)
     }
+    // Older Hosts could persist the aggregate status before overwriting the
+    // per-file decisions with pending values. The aggregate is authoritative;
+    // otherwise a fully reverted turn shows its buttons and every click turns
+    // into a false changed-after-turn conflict.
+    const recordedStatus = payload?.review?.status
+    if ((recordedStatus === 'reverted' || recordedStatus === 'kept')
+      && Array.isArray(payload?.files)) {
+      for (const file of payload.files) {
+        if (file?.changed !== true || typeof file.path !== 'string') continue
+        decisions.set(pathKey(file.path), recordedStatus)
+      }
+      if (payload.review !== undefined) payload.review.decisions = serializeDecisions(decisions)
+    }
     const pseudo = { captures, review: { status: payload?.review?.status ?? 'none', decisions, frozen: null } }
     const states = fileStates(pseudo, payload?.files)
     const status = states.length > 0 ? recomputeStatus(pseudo, payload?.files) : (payload?.review?.status ?? 'none')

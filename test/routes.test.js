@@ -76,7 +76,7 @@ function makeHarness(options = {}) {
     turns: () => [record],
     turn: (sessionId, turn) => (sessionId === 's1' && turn === 1 ? record : undefined),
   }
-  const capture = {
+  const capture = options.capture ?? {
     async buildReview() {
       return {
         status: 'pending',
@@ -131,8 +131,9 @@ function makeHarness(options = {}) {
       return typeof dispose === 'function' ? dispose : () => {}
     },
   }
-  registerRoutes(connectionCtx, { ctx, entry: { id: 'include:file-control-engine' } }, state, ledger, capture, options.history)
-  return { routes, state, record, edits, summaryCalls: () => summaryCalls }
+  const history = options.history
+  registerRoutes(connectionCtx, { ctx, entry: { id: 'include:file-control-engine' } }, state, ledger, capture, history)
+  return { routes, state, record, edits, history, summaryCalls: () => summaryCalls }
 }
 
 function request(url, options) {
@@ -277,6 +278,45 @@ test('review routes preview, keep and revert', async () => {
   }))
   assert.equal(revert.status, 200)
   assert.equal((await revert.json()).status, 'reverted')
+})
+
+test('a persisted revert is not overwritten by a stale live review', async () => {
+  const payload = {
+    version: 1,
+    sessionId: 's1',
+    turn: 1,
+    ended: true,
+    startedAt: 1,
+    cwd: root,
+    files: [{ path: join('a.ts'), display: 'a.ts', changed: true }],
+    counts: { changed: 1, read: 0, blocked: 0 },
+    review: { status: 'pending', captures: [], decisions: [] },
+  }
+  const updates = []
+  const history = {
+    load: async () => payload,
+    list: async () => [payload],
+    updateReviewStatus: async (...args) => { updates.push(args) },
+  }
+  const capture = {
+    async revert() { throw new Error('the live branch must not run') },
+    async buildReview() { throw new Error('a stale live review must not overwrite the payload') },
+    async revertFromPayload(target) {
+      target.review.decisions = [{ path: join('a.ts'), status: 'reverted' }]
+      return { code: 'OK', status: 'reverted', results: [{ path: join('a.ts'), display: 'a.ts', ok: true }] }
+    },
+  }
+  const { routes } = makeHarness({ capture, history })
+  const response = await routes.get('/api/file-control.review/revert').fetch(request('/api/file-control.review/revert', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 's1', turn: 1 }),
+  }))
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).status, 'reverted')
+  assert.equal(updates.length, 1)
+  assert.equal(updates[0][2], 'reverted')
+  assert.deepEqual(updates[0][3], [{ path: join('a.ts'), status: 'reverted' }])
 })
 
 test('a non-live session falls back to persisted turns and diffs', async () => {

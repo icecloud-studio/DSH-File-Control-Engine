@@ -63,6 +63,36 @@ test('a persisted payload builds a review and reverts after a restart', async ()
   assert.equal(files.get(file).content, 'BEFORE')
 })
 
+test('a reverted payload with stale pending decisions is reconciled', async () => {
+  const state = { config: normalizeConfig({ history: { mode: 'full' } }), compiledRules: compileRules([]) }
+  const file = `${root}${process.platform === 'win32' ? '\\' : '/'}a.ts`
+  const ctx = {
+    logger: { warn() {} },
+    fs: { async resolve(path) { return { targetKey: path } }, async stat() { return undefined }, async writeText() {}, async deleteFile() {} },
+    workingDirectory: { get: () => root },
+    sessions: { get: () => undefined },
+    agents: { get: () => ({ status: 'idle' }) },
+    get: () => undefined,
+  }
+  const capture = createCapture(ctx, state, { turn: () => undefined, latestEnded: () => undefined, addCapture: () => false })
+  const payload = {
+    sessionId: 's1',
+    turn: 1,
+    cwd: root,
+    files: [{ path: file, display: 'a.ts', changed: true }],
+    review: {
+      status: 'reverted',
+      captures: [],
+      decisions: [{ path: file, status: 'pending' }],
+    },
+  }
+  const review = await capture.buildReviewFromPayload(payload)
+  assert.equal(review.status, 'reverted')
+  assert.equal(review.available, false)
+  assert.equal(review.fileDecisions[0].decision, 'reverted')
+  assert.equal(payload.review.decisions[0].status, 'reverted')
+})
+
 test('a persisted revert passes the payload workspace to the sandbox fence', async () => {
   const state = { config: normalizeConfig({ history: { mode: 'full' } }), compiledRules: compileRules([]) }
   const file = `${root}${process.platform === 'win32' ? '\\' : '/'}a.ts`

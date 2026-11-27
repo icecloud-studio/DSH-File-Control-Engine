@@ -490,18 +490,19 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     const session = liveSession(ctx, ledger, sessionId)
     const record = session === undefined ? undefined : ledger.turn(sessionId, turn)
     const payload = await store.load(sessionId, turn)
+    const live = record !== undefined && (record.captures.size > 0 || payload === undefined)
     let outcome
-    if (record !== undefined && (record.captures.size > 0 || payload === undefined)) {
+    if (live) {
       outcome = await capture.revert(sessionId, turn)
     } else if (payload !== undefined) {
       outcome = await capture.revertFromPayload(payload)
     } else {
       return failure('TURN_NOT_FOUND', 'This turn is not recorded.', 404)
     }
-    if (outcome.code === 'OK' && payload !== undefined) {
+    if (outcome.code === 'OK' && !live && payload !== undefined) {
       await store.updateReviewStatus(sessionId, turn, outcome.status, payload.review?.decisions)
     }
-    if (outcome.code === 'OK' && record !== undefined) {
+    if (outcome.code === 'OK' && live && record !== undefined) {
       const { merged } = viewOf(ctx, ledger, sessionId, session, record)
       const review = await capture.buildReview(sessionId, turn, merged.files)
       const decisions = review?.fileDecisions?.map(item => ({ path: item.path, status: item.decision }))
