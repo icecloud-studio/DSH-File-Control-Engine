@@ -59,6 +59,23 @@ export function createCapture(ctx, state, ledger) {
     return typeof session?.header?.cwd === 'string' ? session.header.cwd : undefined
   }
 
+  /**
+   * Resolve the sandbox policy that must fence a review write. The target
+   * session's workspace is the boundary; a persisted payload after a restart
+   * has no live session, so use its recorded cwd with the deployment mode.
+   */
+  const sandboxPolicyFor = (session, cwd) => {
+    try {
+      const service = ctx.get?.('sandboxPolicy')
+      if (service === undefined || typeof service.resolve !== 'function') return undefined
+      const resolved = service.resolve(session === undefined ? {} : { session })
+      if (session !== undefined || typeof cwd !== 'string' || cwd.length === 0) return resolved
+      return { ...resolved, workspaceRoot: cwd }
+    } catch {
+      return undefined
+    }
+  }
+
   const turnOfSession = (session) => {
     try {
       const boundary = ctx.agents.turnBoundaryOf(session)
@@ -226,13 +243,13 @@ export function createCapture(ctx, state, ledger) {
     // A turn can be kept without a before-image, but a revert needs at least
     // one file that can actually be restored.
     const keepAvailable = (status === 'pending' || status === 'partial')
-      && states.some(state => state.decision === 'pending')
+      && states.some(state => state.decision === 'pending' || state.decision === 'failed')
     const hasRevertible = plan.plan.length > 0
     // Conflicts stay openable so the preview can explain them; a plan with no
     // entries at all means there is nothing the button could ever apply.
     const available = status === 'pending' && (hasRevertible || plan.conflicts.length > 0)
     const fileActionsAvailable = (status === 'pending' || status === 'partial')
-      && states.some(state => state.decision === 'pending')
+      && states.some(state => state.decision === 'pending' || state.decision === 'failed')
     let reason
     if (status === 'unavailable') reason = 'history-without-captures'
     else if (status !== 'pending') reason = `already-${status}`
@@ -256,7 +273,7 @@ export function createCapture(ctx, state, ledger) {
   }
 
   /** Apply a review plan to disk, returning per-file outcomes. */
-  const applyPlan = async (plan, cwd) => {
+  const applyPlan = async (plan, cwd, sandboxPolicy) => {
     const results = []
     for (const item of plan) {
       const rule = matchPath(item.path, state.compiledRules)
@@ -272,7 +289,7 @@ export function createCapture(ctx, state, ledger) {
             results.push({ path: item.path, display: item.display, ok: false, error: 'recreated-after-turn' })
             continue
           }
-          await ctx.fs.writeText(target, item.before, { kind: 'createIfAbsent' })
+          await ctx.fs.writeText(target, item.before, { kind: 'createIfAbsent' }, undefined, sandboxPolicy)
           results.push({ path: item.path, display: item.display, ok: true })
           continue
         }
@@ -285,9 +302,9 @@ export function createCapture(ctx, state, ledger) {
           continue
         }
         if (item.action === 'restore' && typeof item.before === 'string') {
-          await ctx.fs.writeText(target, item.before, { kind: 'replaceIfVersion', version: info.version })
+          await ctx.fs.writeText(target, item.before, { kind: 'replaceIfVersion', version: info.version }, undefined, sandboxPolicy)
         } else {
-          await ctx.fs.deleteFile(target, { version: info.version })
+          await ctx.fs.deleteFile(target, { version: info.version }, undefined, sandboxPolicy)
         }
         results.push({ path: item.path, display: item.display, ok: true })
       } catch (error) {
@@ -310,12 +327,15 @@ export function createCapture(ctx, state, ledger) {
     const decisions = new Map((Array.isArray(payload.review?.decisions) ? payload.review.decisions : [])
       .filter(item => item !== null && typeof item.path === 'string')
       .map(item => [pathKey(item.path), item.status]))
-    const pending = item => (decisions.get(pathKey(item.path)) ?? 'pending') === 'pending'
+    const pending = item => {
+      const decision = decisions.get(pathKey(item.path)) ?? 'pending'
+      return decision === 'pending' || decision === 'failed'
+    }
     const plan = review.plan.filter(pending)
     const conflicts = review.conflicts.filter(pending)
     if (conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts, results: [] }
     if (plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
-    const outcome = await applyPlan(plan, payload.cwd)
+    const outcome = await applyPlan(plan, payload.cwd, sandboxPolicyFor(sessionOf(payload.sessionId), payload.cwd))
     if (payload.review !== undefined) {
       for (const result of outcome.results) {
         if (typeof result.path === 'string') decisions.set(pathKey(result.path), result.ok === true ? 'reverted' : 'failed')
@@ -338,7 +358,8 @@ export function createCapture(ctx, state, ledger) {
     const changed = (Array.isArray(payload.files) ? payload.files : []).filter(file => file?.changed === true && typeof file.path === 'string')
     for (const file of changed) {
       const key = pathKey(file.path)
-      if ((decisions.get(key) ?? 'pending') === 'pending') decisions.set(key, 'kept')
+      const decision = decisions.get(key) ?? 'pending'
+      if (decision === 'pending' || decision === 'failed') decisions.set(key, 'kept')
     }
     payload.review.decisions = serializeDecisions(decisions)
     const states = changed.map(file => decisions.get(pathKey(file.path)) ?? 'pending')
@@ -356,7 +377,9 @@ export function createCapture(ctx, state, ledger) {
     const fileState = review.fileDecisions.find(item => pathKey(item.path) === pathKey(path))
     if (fileState === undefined) return { code: 'FILE_NOT_FOUND', results: [] }
     if (!review.fileActionsAvailable) return { code: 'REVIEW_UNAVAILABLE', reason: review.reason ?? `already-${review.status}`, results: [] }
-    if (fileState.decision !== 'pending') return { code: 'ALREADY_DECIDED', decision: fileState.decision, results: [] }
+    if (fileState.decision !== 'pending' && fileState.decision !== 'failed') {
+      return { code: 'ALREADY_DECIDED', decision: fileState.decision, results: [] }
+    }
     const decisions = new Map((Array.isArray(payload.review.decisions) ? payload.review.decisions : [])
       .filter(item => item !== null && typeof item.path === 'string')
       .map(item => [pathKey(item.path), item.status]))
@@ -395,7 +418,7 @@ export function createCapture(ctx, state, ledger) {
     if (rule !== undefined) return { code: 'REVERT_CONFLICT', conflicts: [{ path: capture.path, display: capture.display, reason: 'protected' }], results: [] }
     if (plan.conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: plan.conflicts, results: [] }
     if (plan.plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
-    const outcome = await applyPlan(plan.plan, payload.cwd)
+    const outcome = await applyPlan(plan.plan, payload.cwd, sandboxPolicyFor(sessionOf(payload.sessionId), payload.cwd))
     decisions.set(key, outcome.status === 'reverted' ? 'reverted' : 'failed')
     payload.review.decisions = serializeDecisions(decisions)
     const pseudo = { captures, review: { status: payload.review.status, decisions, frozen: null } }
@@ -439,7 +462,7 @@ export function createCapture(ctx, state, ledger) {
     const states = fileStates(record, files)
     if (states.length === 0) return record.review.status
     let status
-    if (states.some(state => state.decision === 'pending')) status = 'pending'
+    if (states.some(state => state.decision === 'pending' || state.decision === 'failed')) status = 'pending'
     else if (states.every(state => state.decision === 'reverted')) status = 'reverted'
     else if (states.every(state => state.decision === 'kept')) status = 'kept'
     else status = 'partial'
@@ -577,7 +600,7 @@ export function createCapture(ctx, state, ledger) {
     }
     const states = fileStates(record, files)
     const status = states.length > 0 ? recomputeStatus(record, files) : (record.review?.status ?? 'pending')
-    const pendingState = states.some(state => state.decision === 'pending')
+    const pendingState = states.some(state => state.decision === 'pending' || state.decision === 'failed')
     // A turn can be kept without a before-image, but a revert needs at least
     // one file that can actually be restored.
     const keepAvailable = isLatest && !running
@@ -623,13 +646,15 @@ export function createCapture(ctx, state, ledger) {
       for (const file of files) {
         if (file?.changed !== true || typeof file.path !== 'string') continue
         const key = pathKey(file.path)
-        if ((decisions.get(key) ?? 'pending') === 'pending') decisions.set(key, 'kept')
+        const decision = decisions.get(key) ?? 'pending'
+        if (decision === 'pending' || decision === 'failed') decisions.set(key, 'kept')
       }
       recomputeStatus(record, files)
     } else {
       for (const entry of record.captures.values()) {
         const key = pathKey(entry.path)
-        if ((decisions.get(key) ?? 'pending') === 'pending') decisions.set(key, 'kept')
+        const decision = decisions.get(key) ?? 'pending'
+        if (decision === 'pending' || decision === 'failed') decisions.set(key, 'kept')
       }
       record.review.status = 'kept'
     }
@@ -652,7 +677,9 @@ export function createCapture(ctx, state, ledger) {
     const fileState = review.fileDecisions.find(item => pathKey(item.path) === pathKey(path))
     if (fileState === undefined) return { code: 'FILE_NOT_FOUND', results: [] }
     if (!review.fileActionsAvailable) return { code: 'REVIEW_UNAVAILABLE', reason: review.reason ?? `already-${review.status}`, results: [] }
-    if (fileState.decision !== 'pending') return { code: 'ALREADY_DECIDED', decision: fileState.decision, results: [] }
+    if (fileState.decision !== 'pending' && fileState.decision !== 'failed') {
+      return { code: 'ALREADY_DECIDED', decision: fileState.decision, results: [] }
+    }
     if (action === 'keep') {
       markDecision(record, fileState.path, 'kept')
       const status = recomputeStatus(record, files)
@@ -680,7 +707,7 @@ export function createCapture(ctx, state, ledger) {
     }
     if (plan.conflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: plan.conflicts, results: [] }
     if (plan.plan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
-    const outcome = await applyPlan(plan.plan, cwd)
+    const outcome = await applyPlan(plan.plan, cwd, sandboxPolicyFor(session, cwd))
     markDecision(record, capture.path, outcome.status === 'reverted' ? 'reverted' : 'failed')
     const status = recomputeStatus(record, files)
     return { code: 'OK', status, decision: outcome.status === 'reverted' ? 'reverted' : 'failed', results: outcome.results }
@@ -695,12 +722,18 @@ export function createCapture(ctx, state, ledger) {
     if (review === undefined) return { code: 'TURN_NOT_FOUND', results: [] }
     if (!review.available) return { code: 'REVIEW_UNAVAILABLE', reason: review.reason, results: [] }
     const decisions = decisionsOf(record)
-    const pendingPlan = review.plan.filter(item => (decisions.get(pathKey(item.path)) ?? 'pending') === 'pending')
-    const pendingConflicts = review.conflicts.filter(item => (decisions.get(pathKey(item.path)) ?? 'pending') === 'pending')
+    const pendingPlan = review.plan.filter(item => {
+      const decision = decisions.get(pathKey(item.path)) ?? 'pending'
+      return decision === 'pending' || decision === 'failed'
+    })
+    const pendingConflicts = review.conflicts.filter(item => {
+      const decision = decisions.get(pathKey(item.path)) ?? 'pending'
+      return decision === 'pending' || decision === 'failed'
+    })
     if (pendingConflicts.length > 0) return { code: 'REVERT_CONFLICT', conflicts: pendingConflicts, results: [] }
     if (pendingPlan.length === 0) return { code: 'NOTHING_TO_REVERT', results: [] }
     const cwd = cwdOf(session)
-    const outcome = await applyPlan(pendingPlan, cwd)
+    const outcome = await applyPlan(pendingPlan, cwd, sandboxPolicyFor(session, cwd))
     for (const result of outcome.results) {
       if (typeof result.path === 'string') markDecision(record, result.path, result.ok === true ? 'reverted' : 'failed')
     }

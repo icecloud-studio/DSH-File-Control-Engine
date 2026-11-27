@@ -742,13 +742,17 @@ window.__ModuleLoader__.load({
               ? review.fileDecisions.find(item => item.path === file.path)
               : undefined
             if (state === undefined) return null
-            if (state.decision === 'kept' || state.decision === 'reverted' || state.decision === 'failed') {
-              const label = state.decision === 'kept' ? t('review.fileKept')
-                : state.decision === 'reverted' ? t('review.fileReverted') : t('review.fileFailed')
+            if (state.decision === 'kept' || state.decision === 'reverted') {
+              const label = state.decision === 'kept' ? t('review.fileKept') : t('review.fileReverted')
               return h('div', { className: 'fce-file-review' }, h('span', { className: 'fce-tag' }, label))
             }
-            if (review.fileActionsAvailable !== true) return null
+            if (review.fileActionsAvailable !== true) {
+              return state.decision === 'failed'
+                ? h('div', { className: 'fce-file-review' }, h('span', { className: 'fce-tag' }, t('review.fileFailed')))
+                : null
+            }
             return h('div', { className: 'fce-file-review' },
+              state.decision === 'failed' ? h('span', { className: 'fce-tag' }, t('review.fileFailed')) : null,
               h('button', {
                 type: 'button',
                 className: 'fce-btn fce-btn-xs',
@@ -854,9 +858,15 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'fce-review' },
         h('div', { className: 'fce-review-title' }, t('review.title')),
         statusLabel !== null ? h('div', { className: 'fce-status' }, statusLabel) : null,
-        result !== null ? h('div', { className: 'fce-note' },
-          t('review.resultOk', { ok: String(okCount) }),
-          failedCount > 0 ? ` · ${t('review.resultFailed', { failed: String(failedCount) })}` : null) : null,
+        result !== null ? h(React.Fragment, null,
+          h('div', { className: 'fce-note' },
+            t('review.resultOk', { ok: String(okCount) }),
+            failedCount > 0 ? ` · ${t('review.resultFailed', { failed: String(failedCount) })}` : null),
+          failedCount > 0
+            ? h('ul', { className: 'fce-review-list' },
+              result.results.filter(item => item.ok !== true).map(item => h('li', { key: String(item.path) },
+                `${item.display ?? item.path} — ${item.error ?? 'failed'}`)))
+            : null) : null,
         error !== null ? h('div', { className: 'fce-note fce-danger' }, error) : null,
         result === null && status === 'pending' && phase === 'idle'
           ? (keepAvailable || revertAvailable
