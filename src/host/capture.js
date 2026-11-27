@@ -241,9 +241,12 @@ export function createCapture(ctx, state, ledger) {
     // otherwise a fully reverted turn shows its buttons and every click turns
     // into a false changed-after-turn conflict.
     const recordedStatus = payload?.review?.status
-    if ((recordedStatus === 'reverted' || recordedStatus === 'kept')
-      && Array.isArray(payload?.files)) {
-      for (const file of payload.files) {
+    const files = Array.isArray(payload?.files) ? payload.files : []
+    const allRevertedWereCaptured = recordedStatus !== 'reverted'
+      || files.every(file => file?.changed !== true || typeof file.path !== 'string'
+        || captures.get(pathKey(file.path))?.kind === KIND.text)
+    if ((recordedStatus === 'reverted' || recordedStatus === 'kept') && allRevertedWereCaptured) {
+      for (const file of files) {
         if (file?.changed !== true || typeof file.path !== 'string') continue
         decisions.set(pathKey(file.path), recordedStatus)
       }

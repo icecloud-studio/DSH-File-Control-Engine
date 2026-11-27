@@ -82,7 +82,7 @@ test('a reverted payload with stale pending decisions is reconciled', async () =
     files: [{ path: file, display: 'a.ts', changed: true }],
     review: {
       status: 'reverted',
-      captures: [],
+      captures: [{ path: file, display: 'a.ts', kind: 'text', before: 'OLD' }],
       decisions: [{ path: file, status: 'pending' }],
     },
   }
