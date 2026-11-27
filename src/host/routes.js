@@ -301,8 +301,11 @@ export function registerRoutes(connectionCtx, host, state, ledger, capture, hist
     }
     const liveSummary = record === undefined ? null : summaryOf(ctx, sessionId, record)
     // After a restart the ledger can replay tool activity but not the Host's
-    // in-memory comparison; use the durable turn (files, counts, captures).
-    if (persisted !== undefined && (record === undefined || liveSummary === null)) {
+    // in-memory comparison or before-images; use the durable turn (files,
+    // counts, captures, review decisions). A live record with no captures is
+    // such a replay, so its stale review must not shadow the persisted one.
+    if (persisted !== undefined
+      && (record === undefined || liveSummary === null || record.captures.size === 0)) {
       const review = await capture.buildReviewFromPayload(persisted)
       return json(turnFromPayload(persisted, review))
     }

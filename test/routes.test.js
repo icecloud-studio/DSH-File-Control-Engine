@@ -176,6 +176,41 @@ test('turns and turn routes return the merged view', async () => {
   assert.ok(turn.counts.changed >= 1)
 })
 
+test('a live replay without captures uses the persisted review state', async () => {
+  const payload = {
+    version: 1,
+    sessionId: 's1',
+    turn: 1,
+    ended: true,
+    startedAt: 1,
+    cwd: root,
+    summary: { total: 1, added: 2, deleted: 1, files: [{ path: 'a.ts', display: 'a.ts', added: 2, deleted: 1 }] },
+    files: [{ path: join('a.ts'), display: 'a.ts', changed: true }],
+    counts: { changed: 1, read: 0, blocked: 0 },
+    reads: [], writes: [], deletes: [], searches: [], shell: [], others: [], denied: [],
+    review: { status: 'reverted', captures: [], decisions: [] },
+    diffs: {},
+    degraded: [],
+  }
+  const history = { load: async () => payload, list: async () => [payload], updateReviewStatus: async () => {} }
+  const capture = {
+    async buildReview() { throw new Error('a stale live review must not shadow the persisted state') },
+    async buildReviewFromPayload() {
+      return {
+        status: 'reverted', available: false, capturedCount: 0,
+        plan: [], conflicts: [], nonRevertible: [], skipped: [], fileDecisions: [],
+      }
+    },
+  }
+  const { routes } = makeHarness({ capture, history })
+  const response = await routes.get('/api/file-control.turn').fetch(request('/api/file-control.turn?sessionId=s1&turn=1'))
+  assert.equal(response.status, 200)
+  const turn = await response.json()
+  assert.equal(turn.persisted, true)
+  assert.equal(turn.review.status, 'reverted')
+  assert.equal(turn.review.available, false)
+})
+
 test('diff route serves the workspace comparison', async () => {
   const { routes } = makeHarness()
   const response = await routes.get('/api/file-control.diff').fetch(request('/api/file-control.diff?sessionId=s1&turn=1&index=0'))
