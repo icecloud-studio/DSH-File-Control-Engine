@@ -4,6 +4,26 @@
 import { pathKey } from './util.js'
 
 /**
+ * Whether two version tokens describe the same file content. The local
+ * backend's token is `dev:ino:size:mtimeNs:ctimeNs`; a failed atomic replace
+ * (Windows `ReplaceFileW` error 1175) or a metadata-only change can bump ctime
+ * without touching content, so the first four fields are the stable snapshot.
+ * Other backends with opaque tokens still require an exact match.
+ * @param expected - version recorded at turn end.
+ * @param actual - version observed now.
+ * @returns whether the content snapshot is unchanged.
+ */
+export function versionSnapshotMatches(expected, actual) {
+  if (expected === actual) return true
+  if (typeof expected !== 'string' || typeof actual !== 'string') return false
+  const left = expected.split(':')
+  const right = actual.split(':')
+  if (left.length !== 5 || right.length !== 5) return false
+  return left[0] === right[0] && left[1] === right[1]
+    && left[2] === right[2] && left[3] === right[3]
+}
+
+/**
  * Build the revert plan and its conflicts.
  * @param captures - Map<pathKey, { path, display, before, afterExists, afterVersion, kind }>.
  * @param current - Map<pathKey, { exists: boolean, version?: string }>.
@@ -41,7 +61,7 @@ export function planRevert(captures, current) {
       conflicts.push({ path: entry.path, display: entry.display, reason: 'missing' })
       continue
     }
-    if (typeof entry.afterVersion !== 'string' || now.version !== entry.afterVersion) {
+    if (typeof entry.afterVersion !== 'string' || !versionSnapshotMatches(entry.afterVersion, now.version)) {
       conflicts.push({ path: entry.path, display: entry.display, reason: 'changed-after-turn' })
       continue
     }

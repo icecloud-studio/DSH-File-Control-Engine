@@ -7,7 +7,7 @@
 import { displayPath, normalizePath, pathKey } from './util.js'
 import { matchPath } from './rules.js'
 import { nonRevertibleOf } from './merge.js'
-import { planRevert } from './revert.js'
+import { planRevert, versionSnapshotMatches } from './revert.js'
 import { diffText } from './textdiff.js'
 
 /** Entry kinds recorded for a capture attempt. */
@@ -272,6 +272,44 @@ export function createCapture(ctx, state, ledger) {
     }
   }
 
+  /** Whether an atomic-replace error is worth retrying after refreshing the version. */
+  const isRetryableWriteError = (error) => {
+    const code = typeof error?.code === 'string' ? error.code : ''
+    if (code === 'FS_IO_ERROR' || code === 'FS_STALE_VERSION') return true
+    return /ReplaceFileW|Win32 1175|\bEIO\b/.test(String(error?.message ?? ''))
+  }
+
+  /**
+   * Replace an existing file, retrying a transient ReplaceFileW failure. The
+   * failed attempt can bump ctime without changing content, so re-stat and
+   * require the same size/mtime snapshot before handing the guard a new version.
+   */
+  const replaceWithRetry = async (target, content, info, sandboxPolicy) => {
+    let current = info
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await ctx.fs.writeText(
+          target,
+          content,
+          { kind: 'replaceIfVersion', version: current.version },
+          undefined,
+          sandboxPolicy,
+        )
+      } catch (error) {
+        if (attempt >= 2 || !isRetryableWriteError(error)) throw error
+        await new Promise(resolve => setTimeout(resolve, 30))
+        let next
+        try {
+          next = await ctx.fs.stat(target)
+        } catch {
+          throw error
+        }
+        if (next === undefined || !versionSnapshotMatches(current.version, next.version)) throw error
+        current = next
+      }
+    }
+  }
+
   /** Apply a review plan to disk, returning per-file outcomes. */
   const applyPlan = async (plan, cwd, sandboxPolicy) => {
     const results = []
@@ -302,7 +340,7 @@ export function createCapture(ctx, state, ledger) {
           continue
         }
         if (item.action === 'restore' && typeof item.before === 'string') {
-          await ctx.fs.writeText(target, item.before, { kind: 'replaceIfVersion', version: info.version }, undefined, sandboxPolicy)
+          await replaceWithRetry(target, item.before, info, sandboxPolicy)
         } else {
           await ctx.fs.deleteFile(target, { version: info.version }, undefined, sandboxPolicy)
         }

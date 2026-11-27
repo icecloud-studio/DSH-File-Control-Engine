@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { planRevert, summarizeCaptures } from '../src/host/revert.js'
+import { planRevert, summarizeCaptures, versionSnapshotMatches } from '../src/host/revert.js'
 import { pathKey } from '../src/host/util.js'
 
 function capture(path, before, afterExists, afterVersion, kind = 'text') {
@@ -31,6 +31,24 @@ test('planRevert restores, deletes, recreates and conflicts per file', () => {
     ['p3', 'restore', 'create'],
   ])
   assert.deepEqual(plan.conflicts.map(item => [item.path, item.reason]), [['p4', 'changed-after-turn']])
+})
+
+test('versionSnapshotMatches ignores a ctime-only change', () => {
+  const before = '1:2:100:1000:2000'
+  assert.equal(versionSnapshotMatches(before, '1:2:100:1000:3000'), true)
+  assert.equal(versionSnapshotMatches(before, '1:2:100:1001:3000'), false)
+  assert.equal(versionSnapshotMatches(before, '1:2:101:1000:3000'), false)
+  assert.equal(versionSnapshotMatches(before, '1:2:100:1000:2000'), true)
+  assert.equal(versionSnapshotMatches('v1', 'v2'), false)
+})
+
+test('planRevert accepts a metadata-only ctime change', () => {
+  const afterVersion = '1:2:100:1000:2000'
+  const captures = new Map([[pathKey('p'), capture('p', 'old', true, afterVersion)]])
+  const plan = planRevert(captures, currentMap([{ path: 'p', exists: true, version: '1:2:100:1000:3000' }]))
+  assert.equal(plan.conflicts.length, 0)
+  assert.equal(plan.plan.length, 1)
+  assert.equal(plan.plan[0].version, '1:2:100:1000:3000')
 })
 
 test('planRevert refuses a file recreated after a turn-end delete', () => {
