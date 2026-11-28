@@ -1,74 +1,151 @@
-# 文件管控引擎（File control engine）
+<div align="center">
 
-DSH（DeepSeek Harness）插件：按**回合**展示 Agent 读取、修改、新增、删除、搜索过的文件，用 Git 风格 diff 呈现改动，并在本轮有文件改动结束时自动打开右侧栏。附带受保护路径的精简守卫、拦截审计，以及轮末「保留 / 撤销」审查。
+# 文件管控引擎
 
-已在 DSH `0.2.2-rc.5`（Windows / Web GUI）测试；`0.2.2-rc.3` 起的同版本系列可用。
+**File Control Engine · 按对话轮次审阅 Agent 的文件足迹**
 
-## 入口
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5-4B32C3?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Web-0078D4?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-86%20passing-2EA44F?style=flat-square)
+![Build](https://img.shields.io/badge/build-none-lightgrey?style=flat-square)
 
-- **右侧栏「本轮文件」页签**：回合文件面板；有文件改动的回合结束后自动打开。
-- **右侧栏 guide**：手动打开面板。
-- **设置 →「文件管控引擎」**：受保护路径、自动打开、shell 策略、撤销上限。
-- **插件 → 本插件 → `file-control-engine` 行 → 配置**（DSH 0.2.2-rc.5 的插件页）：同一份设置表单。
-- **`/sentinel`**（仅用户可输入）：`list`、`block <绝对路径>`、`unblock <绝对路径>`、`status`。
+读取 / 修改 / 新增 / 删除 / 搜索 · Git 风格 diff · 轮末保留 / 撤销 · 受保护路径守卫
 
-## 面板内容
+</div>
 
-- **改动文件**：修改 `M` / 新增 `A` / 删除 `D` / 被拦截 `B`，带 `+N/-N`；点击展开 unified diff（`@@` 头、旧/新行号、新增绿底、删除红底）。**双击有 diff 的文件行**，在独立侧栏标签「文件与 diff」中打开**单栏合并视图**：完整当前文件直接铺在侧栏背景上，新增行 `+` 绿色、删除行 `-` 红色内联插入；没有左侧原文件栏、没有代码框，长行自动换行铺满窗口宽度。
-- **按文件审批**：每个改动文件行提供「保留此文件 / 撤销此文件」；只处理该文件，冲突也只拒绝该文件。整轮「保留修改 / 撤销本轮修改」仍保留，作用于仍待决定的文件。
-- **自算 diff**：如果某个文件被文件工具修改、但工作区 summary 没有记录（净零、被忽略、非 git 等），插件会用捕获的前像与回合结束时的内容自行补算 diff，并标记「自算」。这只处理有前像的文件；shell/MCP 单独修改且无前像的文件仍无法生成 diff。
-- **读取文件**：`read` / `read_image` / `str_replace_editor view` 的目标。
-- **搜索**：`grep` / `glob` 的模式与范围。
-- **Shell**：本轮的 shell 命令（截断），并提示无法逐文件追踪。
-- **被拦截**：每条守卫拒绝记录（工具、路径、命中规则）。
+---
 
-回合账本保存在 Host 进程内（默认每会话最近 30 轮）；**最近一轮**的完整面板数据、diff 与前像（`full` 模式）会落盘到 `$DSH_HOME/state/file-control-engine/history/<session>/turn-<n>.json`。重启 DSH 后仍可回放最近一轮并审批撤销；更早的回合按 `history.turns` 保留（默认 1）。
+**文件管控引擎**是一个 DeepSeek Harness（DSH）bundle。它把每个回合 Agent 读过、改过、新建、删除、搜索过的文件整理到右侧栏；本轮有文件改动时自动打开。你可以展开 diff、双击查看完整文件，并在轮末按文件或整轮「保留修改 / 撤销本轮修改」。
 
-## 受保护路径
+它适合三类场景：
 
-规则是绝对文件或目录路径；目录保护整棵子树。匹配在 Windows 上不区分大小写，并会解析符号链接/目录联接后再判断。拦截覆盖 `read`、`read_image`、`write`、`edit`、`apply_patch`、`str_replace_editor`、`grep`、`glob`、`office_*`、`present`、`pwsh`/`bash` 的命令文本与 workdir、`terminal_open/send`、MCP 工具的字符串参数。拒绝文案会明确告诉模型：**所有工具与子代理都被拒绝**，不要换工具/换路径重试，需要内容时请用户在设置中解除。
+- **事后确认**：Agent 说「已经改好了」，先看看它到底改了哪些文件、改了什么；
+- **精确回滚**：只撤销某个文件，或撤销整轮；
+- **轻量防护**：给敏感文件/目录加一道工具层守卫，并在面板里看到每条拦截记录。
 
-shell 策略：`scan`（默认，命令文本命中保护路径即拒）、`deny`（有规则时拒绝所有 shell）、`off`（不检查）。
+> 这是**审阅与便利工具**，不是内核级沙箱或备份系统。边界见[安全边界与限制](#安全边界与限制)。
 
-**这是工具层的软约束，不是安全边界。** 刻意混淆的 shell（变量拼接、编码命令）、技能加载、会话搜索回放与 Host 内部读取无法按路径拦截；需要强保证时把 shell 策略设为 `deny`。
+## 功能
 
-## 性能与可调上限
+### 回合文件面板
 
-所有数值上限都在设置页可改，默认值如下：
+- 按会话、按回合展示文件足迹：修改 `M`、新增 `A`、删除 `D`、被拦截 `B`。
+- 合并同一文件的多次工具调用，面板计数与下拉列表保持一致。
+- 读取、搜索、Shell 命令、被拒绝的写入分别记录，不混进「改动文件」。
+- 本轮有改动结束时自动打开右侧栏；也可从右侧栏 guide 手动打开。
+
+### Git 风格 diff
+
+- 点击改动文件行展开 unified diff：`@@` 头、旧/新行号、新增绿底、删除红底。
+- 双击有 diff 的文件行，打开独立的「文件与 diff」标签。
+- 该标签使用**单栏合并视图**：完整当前文件直接铺在侧栏背景上，删除行以 `-`、新增行以 `+` 内联插入；没有左侧原文件栏和代码框，长行自动换行。
+- 对「文件工具修改了、但工作区 summary 没记录」的文件（净零、被忽略、非 git 等），用捕获的前像与回合结束内容自行补算 diff，并标记「自算」。
+
+### 轮末保留 / 撤销
+
+- 每个改动文件行都有「保留此文件 / 撤销此文件」。
+- 整轮按钮作用于仍待决定的文件；撤销前先预演、再二次确认。
+- 只处理文件工具介导、插件实际捕获的 UTF-8 文本；二进制、超大、捕获失败、shell / 其他插件产生的改动会在预演中列为不可撤销。
+- 撤销使用版本校验：回合结束后文件又被修改会以冲突拒绝，不会盲目覆盖。
+- `history.mode: full` 时，最近一轮的 diff、文件清单和前像会落盘；重启 DSH 后仍可回放并撤销。
+- 撤销写入会带上被审查会话自己的 sandbox policy；对 Windows 原子替换的偶发失败会自动重试，失败后也可再次重试。
+
+### 受保护路径守卫
+
+- 规则是绝对文件或目录路径；目录保护整棵子树，Windows 下不区分大小写。
+- 覆盖 `read`、`read_image`、`write`、`edit`、`apply_patch`、`str_replace_editor`、`grep`、`glob`、`office_*`、`present`、`pwsh`/`bash` 的命令文本与 workdir、`terminal_open/send`，以及 MCP 工具的字符串参数。
+- 被拒绝的调用会以明确文案告诉模型：这是用户策略，所有工具与子代理都被拒绝，不要换工具或换路径重试。
+- Shell 策略：
+  - `scan`：命令文本命中保护路径即拒绝（默认）；
+  - `deny`：存在规则时拒绝所有 shell；
+  - `off`：不检查 shell。
+- 同时注册同步 `tools.guard` 和异步 `tools/pre-execute`；后者会解析符号链接/目录联接后用 canonical target 再做一次判断。
+- 每次拒绝都会进入本轮回合账本的「被拦截」区域。
+
+### 可调上限，本地优先
+
+- 内存中的回合数、前像文件数/大小/内存、落盘轮数/大小、同时展开 diff 数、整文件预览行数等都可以在设置页修改。
+- 历史默认只保留最近一轮，写在本机 `$DSH_HOME/state/file-control-engine/history/`。
+- 不访问网络；没有远程遥测。
+
+## 安装
+
+**要求**：DSH `>=0.2.2-rc.3 <0.3.0-0`。已在 DSH `0.2.2-rc.5` 的 Windows / Web GUI 测试。
+
+这是一个本地 bundle，不发布到 npm，也没有构建步骤：
+
+```text
+DSH → Plugins → 添加插件 → 选择本目录
+```
+
+或在有 `plugin_manager` 工具的会话中：
+
+```text
+plugin_manager action: install_bundle
+target: <本仓库的绝对路径>
+```
+
+安装后**重启一次 DSH** 以加载 Host 模块；浏览器端刷新页面即可。卸载时在插件管理中停用或移除本 bundle；除本插件行的配置外，插件不写 profile 数据。
+
+## 使用
+
+| 入口 | 用途 |
+|---|---|
+| 右侧栏「本轮文件」 | 当前会话的回合文件面板 |
+| 右侧栏 guide | 手动打开面板 |
+| 文件行单击 / 双击 | 展开 diff / 打开完整的「文件与 diff」标签 |
+| 设置 →「文件管控引擎」 | 保护规则、自动打开、Shell 策略、撤销与历史上限 |
+| 插件 → 本插件 → `file-control-engine` 行 → 配置 | 同一份设置表单 |
+| `/sentinel`（仅用户可输入） | `list` / `block <绝对路径>` / `unblock <绝对路径>` / `status` |
+
+## 配置
+
+所有数值上限都在设置页可改；下面是最常用的默认值：
 
 | 设置 | 默认 | 作用 |
-|---|---|---|
-| `retentionTurns` | 30 | Host 内存中保留的回合记录数 |
-| `review.maxFiles` / `maxFileBytes` | 50 / 512 KiB | 每轮前像文件数 / 单文件大小 |
-| `review.retainTurns` | 1 | 内存中保留前像的回合数（更早的前像释放） |
-| `review.maxMemoryBytes` | 32 MiB | 每会话前像内存上限 |
-| `review.selfDiff` | `true` | 对工作区未记录、但有前像的文件自行补算 diff |
-| `review.maxSelfDiffLines` | 4000 | 自算 diff 的行数上限 |
-| `ui.maxOpenDiffs` | 3 | 面板同时展开的 diff 数 |
-| `ui.maxFileBytes` | 2 MiB | 独立「文件与 diff」标签的整文件预览上限 |
-| `ui.maxFileLines` | 5000 | 单栏合并视图最多渲染的行数 |
-| `history.mode` | `full` | `off` / `diffs`（仅显示）/ `full`（含前像，可重启后撤销） |
-| `history.turns` | 1 | 磁盘保留的已完成回合数 |
-| `history.maxFiles` | 50 | 每轮最多落盘的文件 diff 数 |
-| `history.maxFileBytes` | 512 KiB | 落盘前像单文件上限 |
-| `history.maxDiffBytes` | 1 MiB | 单个 diff 上限 |
-| `history.maxTurnBytes` | 4 MiB | 单轮落盘上限 |
-| `history.maxSessionBytes` | 32 MiB | 每会话落盘上限 |
+|---|---:|---|
+| `autoOpen` | `changes` | `changes` 有改动时打开 / `always` 任意文件活动 / `off` 不自动打开 |
+| `retentionTurns` | `30` | Host 内存中保留的回合记录数 |
+| `protection.mode` | `on` | 是否启用受保护路径守卫 |
+| `protection.shellMode` | `scan` | shell 文本检查策略 |
+| `review.maxFiles` / `review.maxFileBytes` | `50` / `512 KiB` | 每轮前像文件数 / 单文件大小 |
+| `review.retainTurns` | `1` | 内存中保留前像的回合数 |
+| `review.maxMemoryBytes` | `32 MiB` | 每会话前像内存上限 |
+| `review.selfDiff` | `true` | 对 summary 未记录的文件自行补算 diff |
+| `history.mode` | `full` | `off` / `diffs`（仅 diff）/ `full`（含前像，可重启后撤销） |
+| `history.turns` | `1` | 磁盘保留的已完成回合数 |
+| `ui.maxOpenDiffs` | `3` | 面板同时展开的 diff 数 |
+| `ui.maxFileBytes` / `ui.maxFileLines` | `2 MiB` / `5000` | 独立文件标签的预览上限 |
 
-正常使用下开销主要是工具调用时的同步路径匹配（微秒级）、每轮一次的前像读取（首次写入每路径一次）和面板打开时的合并计数；diff 仅在展开时生成。落盘在回合结束后异步生成 diff/序列化，不阻塞 `turn/end`。
+完整的 `review.*` / `history.*` / `ui.*` 上限见 [docs/PERFORMANCE.zh.md](docs/PERFORMANCE.zh.md)。
 
-## 重启后回放与撤销
+## 工作方式
 
-- `history.mode: full` 会把最近一轮的 diff、文件清单与**修改前内容**写入 `$DSH_HOME`（仅本机用户目录，用户自定义上限可裁剪）。
-- 重启后打开该会话：面板从持久化数据回放；可按文件撤销，或整轮撤销；版本不匹配会以冲突拒绝。
-- 仅文件工具介导的 UTF-8 文本修改可撤销；shell/其他插件改动、二进制、超大文件仍只能显示，不能回滚。
-- 不需要回滚时建议 `history.mode: diffs`（只存 diff，不落文件内容）或 `off`；`history.turns`、`max*Bytes` 可进一步限制磁盘。
+```text
+session/event ──▶ Turn ledger ──▶ merge workspaceChanges.summary ──▶ FileRow[] ──▶ 右侧栏
+                      │                    │
+                      │                    └─ diff / self-diff（懒加载）
+                      └─ 捕获前像 ──▶ 轮末 review ──▶ keep / revert
+```
 
-## 轮末保留 / 撤销
+- **Host** 折叠 DSH 的 durable session events，按 tool call 分类 `reads / writes / deletes / searches / shell / denied`。
+- **合并**：以 `workspaceChanges.summary` 为改动真值，与工具调用合并；summary 缺失时退化为工具足迹。
+- **前像**：在文件工具写入前按路径捕获一次内容，轮末冻结 after 状态。
+- **历史**：轮末异步写入 JSON；不阻塞 `turn/end`。`full` 模式包含修改前内容，重启后仍可撤销。
+- **守卫**：`tools.guard` 做同步兜底，`tools/pre-execute` 做异步 canonical 检查和写入前捕获。
+- **撤销**：按文件/整轮预演，校验版本、受保护路径和 sandbox policy，再原子替换；Windows 原子替换失败会重试。
 
-最新一个已结束回合的文件行提供「保留此文件 / 撤销此文件」，底部同时保留整轮「保留修改 / 撤销本轮修改」。单文件撤销只做该文件的版本校验与写入/删除；整轮撤销前会预演并二次确认。只覆盖文件工具介导、被插件捕获的 UTF-8 文本修改（默认单文件 ≤ 512 KiB、单轮 ≤ 50 个文件）。
+## 安全边界与限制
 
-不可撤销并在预演中列出的项：shell/terminal/MCP/其他插件产生的改动、二进制、超大、捕获失败；回合结束后又被修改的文件会以冲突拒绝（单文件操作只拒绝该文件，整轮撤销拒绝整次）；受保护路径不会被撤销。这是审查便利，不是备份系统。
+**守卫是工具层的软策略，不是安全边界。**
+
+- 刻意混淆的 shell（变量拼接、`base64 -d`、命令替换、`$(...)` 二次求值）可以绕开文本提取；要更强保证，把 shell 策略设为 `deny`，或使用专门的安全插件。
+- 本插件没有对任意 shell 输出做后置脱敏；`grep` / `glob` 在搜索范围覆盖保护路径时是直接拒绝整个搜索，而不是过滤结果。
+- 技能加载、`@文件` 引用、附件、Host 内部读取等不经过工具层的消费者，不按路径拦截。
+- MCP/第三方工具只做参数启发式扫描；未知的非 MCP 工具未覆盖。
+- 撤销只覆盖被捕获的、文件工具介导的 UTF-8 文本修改；shell、其他插件、二进制、超大文件、捕获失败都不可撤销。
+- 没有完整工作区指纹/全量备份；不要把它当作误删恢复或安全审计系统。
+- `history.mode: full` 会把修改前文件内容明文写入 `$DSH_HOME`，依赖操作系统用户目录权限；不需要重启后撤销时建议用 `diffs` 或 `off`。
 
 ## 与同类插件的分工
 
@@ -79,15 +156,7 @@ shell 策略：`scan`（默认，命令文本命中保护路径即拒）、`deny
 | 持久审计、会话/CLI 回滚 | [dsh-guard / dsh-audit-rollback](https://github.com/KouzakiUmi/dsh-guard) |
 | 回合级读取追踪 + 自动打开 + 精简守卫 + 轮末审查 | 本插件 |
 
-可以同时安装。若已用 shield 承担屏蔽，把本插件 `protection.mode` 设为 `off`，只保留面板与读取追踪。
-
-## 安装
-
-本地 bundle，用 DSH 插件管理器的「添加插件」或 `plugin_manager` 的 `install_bundle` 指向本目录绝对路径安装。安装后重启一次 DSH 以加载 Host 模块；浏览器端改动刷新页面即可。
-
-## 卸载
-
-在插件管理中停用或移除本 bundle。插件不写 profile 数据；规则保存在本插件行的配置里。
+可以同时安装。如果已经用 shield 承担屏蔽，建议把本插件 `protection.mode` 设为 `off`，只保留面板、读取追踪和轮末审查。
 
 ## 开发与测试
 
@@ -95,11 +164,34 @@ shell 策略：`scan`（默认，命令文本命中保护路径即拒）、`deny
 
 ```powershell
 node --check index.js
-node test/<每个>.test.js     # Windows 沙箱下逐文件运行（node --test 的子进程管道会 EPERM）
+Get-ChildItem test -Filter *.test.js | ForEach-Object { node $_.FullName }
 ```
 
-人工验收步骤见 [docs/VERIFY.zh.md](docs/VERIFY.zh.md)，DSH 0.2.2-rc.5 升级评估见 [docs/UPGRADE.zh.md](docs/UPGRADE.zh.md)，落盘历史设计见 [docs/HISTORY.zh.md](docs/HISTORY.zh.md)，性能数据见 [docs/PERFORMANCE.zh.md](docs/PERFORMANCE.zh.md)。
+Windows 沙箱下建议逐文件运行测试；`node --test test` 的子进程管道可能触发 `EPERM`。当前 86 项测试全部通过。
+
+```text
+index.js                  Host 入口：账本、守卫、路由、命令、历史
+client.js                 浏览器端：右侧栏、文件标签、设置页、自动打开
+src/host/                 账本、合并、捕获/撤销、守卫、规则、历史、路由
+locale/                   中英文插件元数据
+docs/                     需求、计划、进度、验证、性能、历史、升级
+test/                     Node 内置 test runner，无第三方测试依赖
+```
+
+更多文档：
+
+- [需求](docs/REQUIREMENTS.zh.md)
+- [设计计划](docs/PLAN.zh.md)
+- [实现进度](docs/PROGRESS.zh.md)
+- [人工验收](docs/VERIFY.zh.md)
+- [性能与上限](docs/PERFORMANCE.zh.md)
+- [重启后回放与撤销](docs/HISTORY.zh.md)
+- [DSH 升级评估](docs/UPGRADE.zh.md)
 
 ## English summary
 
-A DSH plugin that reviews one agent turn at a time: which files the agent read, modified, added, deleted or searched, with a Git-style diff, opened automatically in the right sidebar when a turn that changed files ends. It also provides a compact protected-path guard with denial audit and a turn-end keep/revert review for tool-mediated text edits. The guard is a soft tool-layer policy, not a security boundary. Workspace diffs are in-memory and unavailable after a restart; the turn activity list is rebuilt from the session log.
+File Control Engine is a DeepSeek Harness plugin that reviews one agent turn at a time: which files the agent read, modified, added, deleted or searched, with a Git-style diff, opened automatically in the right sidebar when a turn that changed files ends. It also provides a compact protected-path guard with denial audit and a turn-end keep/revert review for tool-mediated text edits. The guard is a soft tool-layer policy, not a security boundary. Workspace diffs are in-memory and unavailable after a restart; the turn activity list is rebuilt from the session log.
+
+## 许可证
+
+本仓库尚未附带 `LICENSE` 文件。若要公开发布，请先确定并补充许可证（例如 MIT），再同步更新本节。

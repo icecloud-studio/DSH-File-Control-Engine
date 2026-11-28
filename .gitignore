@@ -1,1 +1,9 @@
 .acl-recovery/
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+*.pem
+*.key

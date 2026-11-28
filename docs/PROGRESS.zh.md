@@ -34,8 +34,8 @@
 | [x] | `locale/en.json`、`locale/zh.json`：`meta.title`/`meta.description` | 文件已写入 |
 | [x] | `icon.svg`：原创盾牌+文件线稿 | 文件已写入，合法 SVG、无脚本 |
 | [x] | `node --check` 全部 JS 通过 | 17 个文件 + 后续重跑均 OK |
-| [x] | `plugin_manager.install_bundle` 成功 | 安装调用返回被中断，但 profile `package.json` 已含 `link:E:/Users/dsh/dsh_plugin_file_mgr` 且 bundle 列表含本包；`list_plugins` 显示 `include:file-control-engine` `enabled:true`、`fiberPhase:active` |
-| [x] | `cordis_inspect_query Config.listConfigs` 可见本行 | 返回 `include:file-control-engine`，`packageDir=C:\Users\baiyu\.dsh\profiles\desktop\node_modules\@local\dsh-file-control-engine` |
+| [x] | `plugin_manager.install_bundle` 成功 | 安装调用返回被中断，但 profile `package.json` 已含指向本仓库的 `link:` 依赖且 bundle 列表含本包；`list_plugins` 显示 `include:file-control-engine` `enabled:true`、`fiberPhase:active` |
+| [x] | `cordis_inspect_query Config.listConfigs` 可见本行 | 返回 `include:file-control-engine`，`packageDir=$DSH_PROFILE_DIR/node_modules/@local/dsh-file-control-engine` |
 | [x] | 刷新页面后右侧栏 guide 出现「文件管控引擎」并可手动打开，无 console 崩溃 | DOM 探针确认页签可打开、`activeKind=file-control-engine`、面板渲染；guide 入口存在（slot 注册 active） |
 | [x] | 重载插件命令可用 | `plugin_manager set_plugin` 关闭/开启均 `application: applied`；rc.5 下重载后 `/turns` 返回新增字段，证明新代码生效 |
 
@@ -166,7 +166,7 @@
 | 前像只留最近 N 轮 | `review.retainTurns` 默认 1；`turn/end` 释放旧前像 | 最坏前像内存从 30 轮 × 25 MiB 降到约 25–32 MiB |
 | 前像内存上限 | `review.maxMemoryBytes`；超限记录 `skip-memory` | `capture-memory` 测试 |
 | 展开 diff 数量上限 | `ui.maxOpenDiffs`，默认 3；超出收起最早项 | 客户端受控展开状态（代码路径） |
-| 最近一轮落盘 | `src/host/history.js`；每轮一个 JSON 文件，默认 1 轮 | 实机重载后生成 `turn-8.json`；子代理真实回合生成 `53baa.../turn-2.json`，含 before 前像与 `review.status=pending`，`turn-1.json` 被 `history.turns=1` 淘汰；history 2 项测试 |
+| 最近一轮落盘 | `src/host/history.js`；每轮一个 JSON 文件，默认 1 轮 | 实机重载后生成 `turn-8.json`；子代理真实回合在 `<session>/turn-2.json` 生成了 before 前像与 `review.status=pending`，`turn-1.json` 被 `history.turns=1` 淘汰；history 2 项测试 |
 | 重启后审查/撤销 | `buildReviewFromPayload` / `revertFromPayload`；版本冲突拒绝 | `capture-history` 2 项测试；路由回退 |
 | 所有数值上限可配置 | 设置页新增 retention/内存/文件数/大小/磁盘/turns/展开数 | `config` 6 项测试覆盖默认与裁剪 |
 | rc.5 设置入口 | 顶层 `settings.section` + 插件行 `plugins.row.config` | occupant active；`plugins.row.config` inspect |
@@ -180,7 +180,7 @@
 
 ## 实时验证记录（2026-11-20）
 
-在 profile 配置末尾临时加入一条规则（`E:\Users\dsh\dsh_plugin_file_mgr\.sentinel-test`，`shellMode: scan`），不重启应用即热更新生效；验证后已完整删除并恢复配置。
+在 profile 配置末尾临时加入一条规则（`<repo>/.sentinel-test`，`shellMode: scan`），不重启应用即热更新生效；验证后已完整删除并恢复配置。
 
 | 验证 | 结果 |
 |---|---|

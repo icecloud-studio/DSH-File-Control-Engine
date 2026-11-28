@@ -21,7 +21,7 @@
 | Host 行 id | `file-control-engine` |
 | 右侧栏 kind / 类型 id | `file-control-engine` |
 | Client locale 命名空间 | `fileControl` |
-| 工作目录 | `E:\Users\dsh\dsh_plugin_file_mgr` |
+| 工作目录 | 本仓库根目录 |
 | 形态 | 无构建、无第三方依赖的纯 JS bundle（Host ESM + 浏览器 ModuleLoader 工厂） |
 
 交付：三份文档 + README、可用插件、安装与验证报告（PROGRESS 勾选 + 最终回复中的验证结论）。
@@ -87,7 +87,7 @@
 | 主题 token | `--dsw-alias-bg-base/layer-1/layer-2/overlay`、`border-l1/l2`、`label-primary/secondary`、`state-error/success/warn-primary`、`brand-primary`（运行中 Theme 检查结果） |
 | 沙箱事实 | Windows ACL 只限制写（`dsh-sandbox-windows-acl/src/index.ts:26-28`）；`fs-sandbox` 读直通（`src/index.ts:6-8`）；无 `fs/read-intent` |
 
-**环境阻塞**：当前 `pwsh` 因工作区 ACL 授权失败（`SetNamedSecurityInfoW Win32 5`）不可用。M1 第一步按 `diagnose-windows-sandbox-acl` 技能申请一次审批修复 `E:\Users\dsh\dsh_plugin_file_mgr`。若审批被拒，降级为仅静态审查 + 安装后人工验证，并在验证报告中记录。
+**环境阻塞**：当前 `pwsh` 因工作区 ACL 授权失败（`SetNamedSecurityInfoW Win32 5`）不可用。M1 第一步按 `diagnose-windows-sandbox-acl` 技能申请一次审批修复本仓库根目录。若审批被拒，降级为仅静态审查 + 安装后人工验证，并在验证报告中记录。
 
 ---
 
@@ -561,7 +561,7 @@ Windows 沙箱下 `node --test test` 会因测试运行器的子进程管道触�
 
 ## 11. 安装、迭代与回滚
 
-- **安装**：`plugin_manager.install_bundle`，target 为绝对包目录 `E:\Users\dsh\dsh_plugin_file_mgr`；需要审批。
+- **安装**：`plugin_manager.install_bundle`，target 为本仓库的绝对路径；需要审批。
 - **Host 迭代**：链接目录安装；修改后通过 `set_plugin(enabled:false→true)` 重载；必要时重启应用（启动时加载）。
 - **Client 迭代**：刷新页面重新加载 `client.js`（无构建）。
 - **回滚**：`set_plugin(false)` 或 `remove_bundle`；确认守卫、路由、页签消失，规则不再生效。
