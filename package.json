@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "按回合展示 Agent 读取、修改、新增、删除、搜索的文件与 Git 风格 diff，轮末自动打开右侧栏；附带受保护路径守卫、拦截审计与轮末保留/撤销。",
+  "license": "MIT",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -18,7 +19,8 @@
     "locale/*.json",
     "icon.svg",
     "docs",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "dsh": ">=0.2.2-rc.3 <0.3.0-0"

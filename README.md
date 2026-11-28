@@ -1,13 +1,12 @@
 <div align="center">
 
-# 文件管控引擎
+<img src="icon.svg" width="96" height="96" alt="文件管控引擎图标">
 
-**File Control Engine · 按对话轮次审阅 Agent 的文件足迹**
+<h1>文件管控引擎</h1>
 
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5-4B32C3?style=flat-square)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Web-0078D4?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-86%20passing-2EA44F?style=flat-square)
-![Build](https://img.shields.io/badge/build-none-lightgrey?style=flat-square)
+<p><strong>File Control Engine · 按对话轮次审阅 Agent 的文件足迹</strong></p>
+
+<p><img alt="DSH 0.2.2-rc.5" src="https://img.shields.io/badge/DSH-0.2.2--rc.5-0969DA?style=flat-square&amp;labelColor=24292F"> <img alt="Windows and Web" src="https://img.shields.io/badge/platform-Windows%20%7C%20Web-57606A?style=flat-square&amp;labelColor=24292F"> <img alt="86 tests passing" src="https://img.shields.io/badge/tests-86%20passing-1A7F37?style=flat-square&amp;labelColor=24292F"> <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0E8A16?style=flat-square&amp;labelColor=24292F"></p>
 
 读取 / 修改 / 新增 / 删除 / 搜索 · Git 风格 diff · 轮末保留 / 撤销 · 受保护路径守卫
 
@@ -194,4 +193,4 @@ File Control Engine is a DeepSeek Harness plugin that reviews one agent turn at 
 
 ## 许可证
 
-本仓库尚未附带 `LICENSE` 文件。若要公开发布，请先确定并补充许可证（例如 MIT），再同步更新本节。
+[MIT](LICENSE) © 2026 File Control Engine contributors
