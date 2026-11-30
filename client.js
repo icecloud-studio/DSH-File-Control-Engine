@@ -99,7 +99,7 @@ window.__ModuleLoader__.load({
         'review.fileKept': 'Kept',
         'review.fileReverted': 'Reverted',
         'review.fileFailed': 'Failed',
-        'review.fileNotRevertible': 'No before-image; cannot revert this file',
+        'review.fileNotRevertible': 'Not revertible',
         'review.fileActionFailed': 'File action failed: {message}',
         'review.keepHint': 'Mark this turn as reviewed. Files are not touched.',
         'review.unavailable': 'Revert is unavailable: {reason}',
@@ -279,7 +279,7 @@ window.__ModuleLoader__.load({
         'review.fileKept': '已保留',
         'review.fileReverted': '已撤销',
         'review.fileFailed': '处理失败',
-        'review.fileNotRevertible': '没有前像，无法撤销此文件',
+        'review.fileNotRevertible': '此文件不可撤销',
         'review.fileActionFailed': '文件操作失败：{message}',
         'review.keepHint': '仅标记为已审查，不改动任何文件。',
         'review.unavailable': '无法撤销：{reason}',
@@ -751,6 +751,11 @@ window.__ModuleLoader__.load({
                 ? h('div', { className: 'fce-file-review' }, h('span', { className: 'fce-tag' }, t('review.fileFailed')))
                 : null
             }
+            const revertTitle = state.revertible === true
+              ? undefined
+              : state.reason !== undefined
+                ? `${t('review.fileNotRevertible')}: ${reasonText(t, state.reason)}`
+                : t('review.fileNotRevertible')
             return h('div', { className: 'fce-file-review' },
               state.decision === 'failed' ? h('span', { className: 'fce-tag' }, t('review.fileFailed')) : null,
               h('button', {
@@ -763,7 +768,7 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'fce-btn fce-btn-xs fce-btn-danger',
                 disabled: busy === true || state.revertible !== true,
-                title: state.revertible === true ? undefined : t('review.fileNotRevertible'),
+                title: revertTitle,
                 onClick: event => { event.stopPropagation(); onFileAction?.(file, 'revert') },
               }, t('review.fileRevert')))
           })()

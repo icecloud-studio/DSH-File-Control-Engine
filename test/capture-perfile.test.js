@@ -104,6 +104,39 @@ test('per-file revert refuses a changed file without a before-image', async () =
   assert.equal(outcome.code, 'NOT_REVERTIBLE')
 })
 
+test('a file created and deleted in the same turn is not revertible', async () => {
+  const state = { config: normalizeConfig({ review: { selfDiff: false } }), compiledRules: compileRules([]) }
+  const file = abs('tmp-check-patch.mjs')
+  const record = {
+    turn: 1, ended: true, changesSeq: 1, reads: [], writes: [], deletes: [], searches: [], shell: [], others: [], denied: [], selfDiffs: new Map(),
+    captures: new Map([[
+      pathKey(file),
+      { path: file, display: 'tmp-check-patch.mjs', kind: 'text', before: null, beforeVersion: undefined, afterExists: false },
+    ]]),
+    review: { status: 'pending', frozen: null, decisions: new Map() },
+  }
+  const ledger = { turn: () => record, turns: () => [record], latestEnded: () => record, addCapture: () => false }
+  const ctx = {
+    logger: { warn() {} },
+    fs: { async resolve(path) { return { targetKey: path } }, async stat() { return undefined }, async writeText() { throw new Error('must not write') }, async deleteFile() {} },
+    workingDirectory: { get: () => root },
+    sessions: { get: () => ({ id: 's1', header: { cwd: root } }) },
+    agents: { get: () => ({ status: 'idle' }) },
+    get: () => undefined,
+    effect() {},
+    on() { return () => {} },
+  }
+  const capture = createCapture(ctx, state, ledger)
+  const files = [{ path: file, display: 'tmp-check-patch.mjs', changed: true }]
+  const review = await capture.buildReview('s1', 1, files)
+  assert.equal(review.fileDecisions[0].revertible, false)
+  assert.equal(review.fileDecisions[0].reason, 'created-then-deleted')
+  assert.equal(review.available, false)
+  const outcome = await capture.fileAction('s1', 1, file, 'revert', files)
+  assert.equal(outcome.code, 'NOT_REVERTIBLE')
+  assert.equal(outcome.reason, 'created-then-deleted')
+})
+
 test('a turn without before-images offers keep but no revert', async () => {
   const state = { config: normalizeConfig({ review: { selfDiff: false } }), compiledRules: compileRules([]) }
   const record = {

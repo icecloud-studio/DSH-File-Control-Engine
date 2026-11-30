@@ -1,16 +1,15 @@
 <div align="center">
-
 <img src="icon.svg" width="96" height="96" alt="文件管控引擎图标">
 
 <h1>文件管控引擎</h1>
 
 <p><strong>File Control Engine · 按对话轮次审阅 Agent 的文件足迹</strong></p>
 
-<p><img alt="DSH 0.2.2-rc.5" src="https://img.shields.io/badge/DSH-0.2.2--rc.5-0969DA?style=flat-square&amp;labelColor=24292F"> <img alt="Windows and Web" src="https://img.shields.io/badge/platform-Windows%20%7C%20Web-57606A?style=flat-square&amp;labelColor=24292F"> <img alt="86 tests passing" src="https://img.shields.io/badge/tests-86%20passing-1A7F37?style=flat-square&amp;labelColor=24292F"> <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0E8A16?style=flat-square&amp;labelColor=24292F"></p>
+<p><img alt="DSH 0.2.2-rc.5" src="https://img.shields.io/badge/DSH-0.2.2--rc.5-0969DA?style=flat-square&amp;labelColor=24292F"> <img alt="Windows and Web" src="https://img.shields.io/badge/platform-Windows%20%7C%20Web-57606A?style=flat-square&amp;labelColor=24292F"> <img alt="87 tests passing" src="https://img.shields.io/badge/tests-87%20passing-1A7F37?style=flat-square&amp;labelColor=24292F"> <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0E8A16?style=flat-square&amp;labelColor=24292F"></p>
 
 读取 / 修改 / 新增 / 删除 / 搜索 · Git 风格 diff · 轮末保留 / 撤销 · 受保护路径守卫
 
-</div>
+
 
 ---
 
@@ -23,6 +22,12 @@
 - **轻量防护**：给敏感文件/目录加一道工具层守卫，并在面板里看到每条拦截记录。
 
 > 这是**审阅与便利工具**，不是内核级沙箱或备份系统。边界见[安全边界与限制](#安全边界与限制)。
+
+## 写在最前面
+
+
+
+
 
 ## 功能
 
@@ -99,7 +104,7 @@ target: <本仓库的绝对路径>
 
 ## 配置
 
-所有数值上限都在设置页可改；下面是最常用的默认值：
+所有数值上限都在设置页可改；下面是常用的默认值：
 
 | 设置 | 默认 | 作用 |
 |---|---:|---|
@@ -150,7 +155,7 @@ session/event ──▶ Turn ledger ──▶ merge workspaceChanges.summary ─
 
 | 需要 | 建议 |
 |---|---|
-| 最强读取/搜索/写入屏蔽、全局/项目/会话规则 | [dsh-file-shield](https://github.com/Yazzyk/dsh-file-shield) |
+| 读取/搜索/写入屏蔽、全局/项目/会话规则 | [dsh-file-shield](https://github.com/Yazzyk/dsh-file-shield) |
 | 写入**落盘前**逐条接受/拒绝并看 diff | [dsh-diff-review](https://github.com/wyk4447/dsh-diff-review) |
 | 持久审计、会话/CLI 回滚 | [dsh-guard / dsh-audit-rollback](https://github.com/KouzakiUmi/dsh-guard) |
 | 回合级读取追踪 + 自动打开 + 精简守卫 + 轮末审查 | 本插件 |
@@ -166,7 +171,7 @@ node --check index.js
 Get-ChildItem test -Filter *.test.js | ForEach-Object { node $_.FullName }
 ```
 
-Windows 沙箱下建议逐文件运行测试；`node --test test` 的子进程管道可能触发 `EPERM`。当前 86 项测试全部通过。
+Windows 沙箱下建议逐文件运行测试；`node --test test` 的子进程管道可能触发 `EPERM`。当前 87 项测试全部通过。
 
 ```text
 index.js                  Host 入口：账本、守卫、路由、命令、历史

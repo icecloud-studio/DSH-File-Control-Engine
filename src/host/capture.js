@@ -498,13 +498,26 @@ export function createCapture(ctx, state, ledger) {
       const capture = record.captures instanceof Map ? record.captures.get(key) : undefined
       const decision = decisions.get(key) ?? 'pending'
       let reason
-      if (capture === undefined) reason = 'shell-or-external'
-      else if (capture.kind !== KIND.text) reason = capture.kind
+      let revertible = false
+      if (capture === undefined) {
+        reason = 'shell-or-external'
+      } else if (capture.kind !== KIND.text) {
+        reason = capture.kind
+      } else if (capture.afterExists === undefined) {
+        reason = 'unknown-after-state'
+      } else if (capture.afterExists === false && typeof capture.before !== 'string') {
+        // A missing before-image means the file did not exist when the turn
+        // first touched it. If it is also gone now, it was created and deleted
+        // within the turn, so there is nothing the plan could apply.
+        reason = 'created-then-deleted'
+      } else {
+        revertible = true
+      }
       states.push({
         path: file.path,
         display: file.display,
         decision,
-        revertible: capture?.kind === KIND.text,
+        revertible,
         reason,
       })
     }
