@@ -9,8 +9,6 @@
 
 读取 / 修改 / 新增 / 删除 / 搜索 · Git 风格 diff · 轮末保留 / 撤销 · 受保护路径守卫
 
-
-
 ---
 
 **文件管控引擎**是一个 DeepSeek Harness（DSH）bundle。它把每个回合 Agent 读过、改过、新建、删除、搜索过的文件整理到右侧栏；本轮有文件改动时自动打开。你可以展开 diff、双击查看完整文件，并在轮末按文件或整轮「保留修改 / 撤销本轮修改」。
@@ -25,9 +23,15 @@
 
 ## 写在最前面
 
+> 不建议在生产环境中依赖本插件。它由 DeepSeek Harness（DSH）辅助开发，尚未经过完整的人工代码审查；测试覆盖见下方「开发与测试」。
 
+已知限制：
 
-
+- **改动来源**：改动列表以 DSH 的 `workspaceChanges.summary` 为真值，并结合本轮的 `read`/`write`/`edit` 等工具调用；没有独立的全工作区快照/哈希机制。summary 不可用时会退化为工具足迹，因此非 git 跟踪的改动可能漏记或判断不准。关键修改仍应使用 Git 管理。
+- **可撤销范围**：只有被插件捕获前像的文件工具修改才能撤销，包括 `write`、`edit`、`apply_patch`、`str_replace_editor` 等；MCP、PowerShell/bash、其他插件或宿主内部产生的修改可能被 summary 记为改动，但没有前像，因此不能撤销。需要可靠回滚时请使用 Git。
+- **落盘内容**：`history.mode` 为 `diffs`/`full` 时，历史写入 `$DSH_HOME\state\file-control-engine\history\<session-id>\turn-<轮次>.json`；`full` 模式包含明文的前像/文件内容，`off` 模式不落盘。
+- **守卫边界**：shell 的路径检查只覆盖命令文本中出现的明文路径；变量拼接、编码、命令替换等可以绕过。文件工具路径参数、canonical 解析和 `grep`/`glob` 搜索范围仍有工具层检查，但这不是内核级隔离。
+- 更完整的边界见下方「安全边界与限制」。
 
 ## 功能
 
