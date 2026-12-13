@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import test from 'node:test'
-import { compileRules, literalMatch, matchPath, pathArgsForTool, searchOverlap, shellCandidates, wildcardFree } from '../src/host/rules.js'
+import { compileRules, literalMatch, matchPath, pathArgsForTool, searchOverlap, shellCandidates, usesFilesystemSeam, wildcardFree } from '../src/host/rules.js'
 import { normalizePath } from '../src/host/util.js'
 
 const base = process.platform === 'win32' ? 'C:\\work' : '/work'
@@ -61,4 +61,8 @@ test('pathArgsForTool reads apply_patch headers and present files', () => {
   const paths = pathArgsForTool('apply_patch', { input: patch })
   assert.deepEqual(new Set(paths), new Set(['a.ts', 'b.ts', 'c.ts', 'd.ts']))
   assert.deepEqual(pathArgsForTool('present', { files: [{ path: 'x.md' }, { path: 3 }] }), ['x.md'])
+  // DSH 0.3 renamed the Office tools and their path argument stays `input`.
+  assert.deepEqual(pathArgsForTool('document_render', { input: 'C:\\work\\a.docx' }), ['C:\\work\\a.docx'])
+  assert.deepEqual(pathArgsForTool('document_convert', { input: 'C:\\work\\a.xlsx' }), ['C:\\work\\a.xlsx'])
+  assert.equal(usesFilesystemSeam('document_render'), true)
 })

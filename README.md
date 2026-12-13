@@ -63,7 +63,7 @@
 ### 受保护路径守卫
 
 - 规则是绝对文件或目录路径；目录保护整棵子树，Windows 下不区分大小写。
-- 覆盖 `read`、`read_image`、`write`、`edit`、`apply_patch`、`str_replace_editor`、`grep`、`glob`、`office_*`、`present`、`pwsh`/`bash` 的命令文本与 workdir、`terminal_open/send`，以及 MCP 工具的字符串参数。
+- 覆盖 `read`、`read_image`、`write`、`edit`、`apply_patch`、`str_replace_editor`、`grep`、`glob`、`office_*`/`document_*`（0.3 的 Office 工具改名）、`present`、`pwsh`/`bash` 的命令文本与 workdir、`terminal_open/send`，以及 MCP 工具的字符串参数。
 - 被拒绝的调用会以明确文案告诉模型：这是用户策略，所有工具与子代理都被拒绝，不要换工具或换路径重试。
 - Shell 策略：
   - `scan`：命令文本命中保护路径即拒绝（默认）；
@@ -80,7 +80,7 @@
 
 ## 安装
 
-**要求**：DSH `>=0.2.2-rc.3 <0.3.0-0`。已在 DSH `0.2.2-rc.5` 的 Windows / Web GUI 测试。
+**要求**：DSH `>=0.2.2-rc.3 <0.3.0-0 || >=0.3.0-0 <0.4.0-0`。已在 DSH `0.2.2-rc.5` 与 `0.3.0-rc.1` 的 Windows / Web GUI 完成加载验证；完整交互与页签渲染仍按 [docs/VERIFY.zh.md](docs/VERIFY.zh.md) 人工验收。
 
 这是一个本地 bundle，不发布到 npm，也没有构建步骤：
 

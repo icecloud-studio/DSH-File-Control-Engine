@@ -165,6 +165,9 @@ const ARG_KEY = {
   office_render: 'input',
   office_convert: 'input',
   office_recalculate: 'input',
+  document_render: 'input',
+  document_convert: 'input',
+  document_recalculate: 'input',
   terminal_open: 'cwd',
   pwsh: 'workdir',
   bash: 'workdir',
@@ -217,5 +220,6 @@ export function usesFilesystemSeam(tool) {
   return tool === 'read' || tool === 'read_image' || tool === 'write' || tool === 'edit'
     || tool === 'apply_patch' || tool === 'str_replace_editor' || tool === 'grep' || tool === 'glob'
     || tool === 'office_render' || tool === 'office_convert' || tool === 'office_recalculate'
+    || tool === 'document_render' || tool === 'document_convert' || tool === 'document_recalculate'
     || tool === 'present' || tool === 'terminal_open'
 }
