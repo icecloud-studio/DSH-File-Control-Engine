@@ -80,7 +80,7 @@
 
 ## 安装
 
-**要求**：DSH `>=0.2.2-rc.3 <0.3.0-0 || >=0.3.0-0 <0.4.0-0`。已在 DSH `0.2.2-rc.5` 与 `0.3.0-rc.1` 的 Windows / Web GUI 完成加载验证；完整交互与页签渲染仍按 [docs/VERIFY.zh.md](docs/VERIFY.zh.md) 人工验收。
+**要求**：DSH `>=0.2.2-rc.3 <0.3.0-0 || >=0.3.0-0 <0.4.0-0`。已在 DSH `0.2.2-rc.5`、`0.3.0-rc.1` 与 `0.3.0-rc.2` 的 Windows / Web GUI 完成加载与页签注册验证；完整交互仍按 [docs/VERIFY.zh.md](docs/VERIFY.zh.md) 人工验收。
 
 这是一个本地 bundle，不发布到 npm，也没有构建步骤：
 
